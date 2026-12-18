@@ -124,4 +124,13 @@ func TestFirewallBlockedIPPersists(t *testing.T) {
 	if w2.Code != http.StatusForbidden {
 		t.Fatalf("subsequent request code = %d, want %d", w2.Code, http.StatusForbidden)
 	}
+
+	// The files bypass must not bypass the blocked-IP check.
+	req3 := httptest.NewRequest(http.MethodGet, "/api/files/avatar.png", nil)
+	req3.Header.Set("User-Agent", "")
+	w3 := httptest.NewRecorder()
+	router.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusForbidden {
+		t.Fatalf("blocked IP files request code = %d, want %d", w3.Code, http.StatusForbidden)
+	}
 }

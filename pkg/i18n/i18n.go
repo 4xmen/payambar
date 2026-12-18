@@ -55,6 +55,7 @@ var translations = map[string]string{
 	"failed to save avatar":                        "خطا در ذخیره آواتار",
 	"failed to update avatar":                      "خطا در به روزرسانی آواتار",
 	"failed to delete conversations":               "خطا در حذف مکالمه ها",
+	"failed to delete user data":                   "خطا در حذف اطلاعات کاربر",
 	"failed to delete user":                        "خطا در حذف کاربر",
 	"failed to fetch profile":                      "خطا در دریافت پروفایل",
 	"websocket upgrade failed":                     "خطا در برقراری اتصال وب سوکت",

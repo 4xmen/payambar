@@ -76,8 +76,7 @@ export function useMessages() {
         if (res.status === 401) {
           handleUnauthorized();
         }
-        messages[convUserId] = [];
-        return [];
+        return messages[convUserId] || [];
       }
       const data = await res.json();
       const rawMessages: Message[] = data.messages || [];
@@ -87,8 +86,7 @@ export function useMessages() {
       return decrypted;
     } catch (err) {
       console.error('Failed to load messages:', err);
-      messages[convUserId] = [];
-      return [];
+      return messages[convUserId] || [];
     } finally {
       loadingMessages.value = false;
     }
@@ -454,6 +452,25 @@ export function useMessages() {
     pullToRefresh.currentY = 0;
   }
 
+  function clearAllMessages() {
+    Object.keys(messages).forEach((key) => {
+      delete messages[Number(key)];
+    });
+    Object.keys(hasMoreMessages).forEach((key) => {
+      delete hasMoreMessages[Number(key)];
+    });
+    closeMessageContextMenu();
+    cleanupVoiceRecorder();
+    messageText.value = '';
+    loadingMessages.value = false;
+    loadingOlderMessages.value = false;
+    pullToRefresh.pulling = false;
+    pullToRefresh.refreshing = false;
+    pullToRefresh.ready = false;
+    pullToRefresh.startY = 0;
+    pullToRefresh.currentY = 0;
+  }
+
   return {
     messages,
     loadingMessages,
@@ -467,6 +484,7 @@ export function useMessages() {
     sendingVoice,
     messageContextMenu,
     pullToRefresh,
+    clearAllMessages,
     getMessagesForUser,
     loadConversationMessages,
     loadOlderMessages,

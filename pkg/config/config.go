@@ -42,7 +42,7 @@ func Load() *Config {
 		DatabasePath:       getEnv("DATABASE_PATH", "./data/payambar.db"),
 		JWTSecret:          getEnv("JWT_SECRET", "your-secret-key-change-in-production"),
 		CORSOrigins:        getEnv("CORS_ORIGINS", "*"),
-		TrustedProxies:     strings.Split(getEnv("TRUSTED_PROXIES", ""), ","),
+		TrustedProxies:     parseCSV(getEnv("TRUSTED_PROXIES", "")),
 		MaxUploadSize:      parseInt64(getEnv("MAX_UPLOAD_SIZE", "10485760"), 10485760), // 10MB default
 		FileStoragePath:    getEnv("FILE_STORAGE_PATH", "./data/uploads"),
 		StunServers:        getEnv("STUN_SERVERS", "stun:stun.l.google.com:19302"),
@@ -64,10 +64,21 @@ func Load() *Config {
 }
 
 func getEnv(key, defaultValue string) string {
-	if value, exists := os.LookupEnv(key); exists {
+	if value, exists := os.LookupEnv(key); exists && strings.TrimSpace(value) != "" {
 		return value
 	}
 	return defaultValue
+}
+
+func parseCSV(value string) []string {
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func parseInt64(s string, fallback int64) int64 {

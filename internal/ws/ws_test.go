@@ -507,6 +507,14 @@ func TestInvalidMessageEvent(t *testing.T) {
 			name:  "empty content",
 			event: map[string]interface{}{"type": "message", "receiver_id": float64(2), "content": ""},
 		},
+		{
+			name:  "self message",
+			event: map[string]interface{}{"type": "message", "receiver_id": float64(1), "content": "test"},
+		},
+		{
+			name:  "unknown receiver",
+			event: map[string]interface{}{"type": "message", "receiver_id": float64(999), "content": "test"},
+		},
 	}
 
 	for _, tt := range tests {

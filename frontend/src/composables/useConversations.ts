@@ -164,8 +164,15 @@ function reconcileConversations(
         for (const dec of decryptedList) {
           if (dec.id != null) {
             const uid = uidMap[dec.id];
-            if (uid && messagesByUser[uid]) {
-              messagesByUser[uid] = [dec];
+            if (uid) {
+              const list = messagesByUser[uid] || [];
+              const idx = list.findIndex((m) => Number(m.id) === Number(dec.id));
+              if (idx >= 0) {
+                list[idx] = { ...list[idx], ...dec };
+                messagesByUser[uid] = list;
+              } else {
+                messagesByUser[uid] = [dec];
+              }
             }
           }
         }

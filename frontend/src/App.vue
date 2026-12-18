@@ -317,6 +317,23 @@ function onPullEnd() {
   });
 }
 
+async function saveCallLog(otherUserId: number, logText: string) {
+  if (!token.value || !userId.value) return;
+  let encryptedPayload: any = null;
+  try {
+    encryptedPayload = await e2ee.encryptTextMessage(token.value, otherUserId, logText);
+  } catch (err) {
+    console.warn('Encryption error for call log, sending plaintext:', err);
+  }
+  ws.sendWsJson({
+    type: 'message',
+    receiver_id: otherUserId,
+    content: encryptedPayload ? '' : logText,
+    client_message_id: `call-${Date.now()}`,
+    ...(encryptedPayload || {}),
+  });
+}
+
 function onStartCall() {
   if (!currentConversation.value) return;
   const c = currentConversation.value;
@@ -326,29 +343,23 @@ function onStartCall() {
     displayName: c.display_name,
     avatarUrl: c.avatar_url,
     sendWsMessage: ws.sendWsJson,
-    onSaveCallLog: (otherUserId, logText) => {
-      ws.sendWsJson({ type: 'message', receiver_id: otherUserId, content: logText });
-    },
+    onSaveCallLog: saveCallLog,
   });
 }
 
 function onAcceptCall() {
-  call.acceptCall(ws.sendWsJson);
+  call.acceptCall(ws.sendWsJson, saveCallLog);
 }
 
 function onRejectCall() {
-  call.rejectCall(ws.sendWsJson, (otherUserId, logText) => {
-    ws.sendWsJson({ type: 'message', receiver_id: otherUserId, content: logText });
-  });
+  call.rejectCall(ws.sendWsJson, saveCallLog);
 }
 
 function onHangupCall() {
   call.endCall({
     isInitiator: true,
     sendWsMessage: ws.sendWsJson,
-    onSaveCallLog: (otherUserId, logText) => {
-      ws.sendWsJson({ type: 'message', receiver_id: otherUserId, content: logText });
-    },
+    onSaveCallLog: saveCallLog,
   });
 }
 
@@ -516,6 +527,8 @@ watch(
     if (authed) {
       await onAuthenticated();
       await restoreRouteFromUrl();
+    } else {
+      resetAuthenticatedState();
     }
   }
 );
@@ -558,12 +571,15 @@ function parseCallQueryParams() {
       } else {
         if (!call.activeCall.value && !incomingCall.value) {
           const found = findByUserId(conversations.value, callerId);
-          call.setIncomingCall({
-            sender_id: callerId,
-            username: found?.username || `user_${callerId}`,
-            displayName: found?.display_name || `کاربر ${callerId}`,
-            avatar_url: found?.avatar_url || null,
-          });
+          call.setIncomingCall(
+            {
+              sender_id: callerId,
+              username: found?.username || `user_${callerId}`,
+              displayName: found?.display_name || `کاربر ${callerId}`,
+              avatar_url: found?.avatar_url || null,
+            },
+            ws.sendWsJson
+          );
         }
       }
     }
@@ -733,12 +749,22 @@ function closeNewChatModal() {
   }
 }
 
-function onLogout() {
-  auth.clearAuth();
+function resetAuthenticatedState() {
+  call.endCall({ isInitiator: true, sendWsMessage: ws.sendWsJson });
+  ws.closeWebSocket(true);
   convs.closeConversation();
   conversations.value = [];
-  ws.closeWebSocket(true);
+  msgs.clearAllMessages();
   e2ee.resetE2EEState();
+  pendingAutoAnswerCallerId.value = null;
+  isProfileModalOpen.value = false;
+  showNewChatModal.value = false;
+  searchQuery.value = '';
+}
+
+function onLogout() {
+  auth.clearAuth();
+  resetAuthenticatedState();
   if (typeof window !== 'undefined' && window.location.pathname !== '/') {
     window.history.replaceState({ type: 'home', name: '' }, '', '/');
   }

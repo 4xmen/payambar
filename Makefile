@@ -36,7 +36,9 @@ run: build-backend
 dev: build-frontend
 	DATABASE_PATH=./data/payambar.db \
 	TURN_ENABLED=true \
-	STUN_SERVERS= \
+	TURN_USERNAME=payambar-dev \
+	TURN_PASSWORD=payambar-dev-secret \
+	STUN_SERVERS=stun:stun.l.google.com:19302 \
 	VAPID_PUBLIC_KEY=BK-m223f6sYwqN2cgyv7e5HSLMlXqEUyPuPUz4LVwlqVsjWQVLe7d_Gi9LVVtzb37yv1pPv9kbqiRFheGlcCOnk \
 	VAPID_PRIVATE_KEY=xDf-gMEdudmVDlRDY5B5u9p6u2Yte_r78_sjm0BOdoY \
 	go run ./cmd/payambar

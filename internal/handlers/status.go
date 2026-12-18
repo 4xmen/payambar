@@ -49,81 +49,90 @@ func NewStatusHandler(db *sql.DB, cfg *config.Config) *appStatusHandler {
 }
 
 func (status *appStatusHandler) Handle(c *gin.Context) {
-	status.GeneratedAt = time.Now()
-	status.Environment = status.cfg.Environment
-	status.Port = status.cfg.Port
-	status.DatabasePath = status.cfg.DatabasePath
-	status.FileStoragePath = status.cfg.FileStoragePath
+	snapshot := status.buildSnapshot(c.Request.Context())
+	c.JSON(http.StatusOK, snapshot)
+}
+
+// buildSnapshot returns a fresh per-request status document so concurrent
+// requests never mutate shared handler state.
+func (status *appStatusHandler) buildSnapshot(ctx context.Context) *appStatusHandler {
+	snapshot := &appStatusHandler{
+		db:              status.db,
+		cfg:             status.cfg,
+		GeneratedAt:     time.Now(),
+		Environment:     status.cfg.Environment,
+		Port:            status.cfg.Port,
+		DatabasePath:    status.cfg.DatabasePath,
+		FileStoragePath: status.cfg.FileStoragePath,
+	}
 
 	if size, err := fileSize(status.cfg.DatabasePath); err == nil {
-		status.DBSize = size
-		status.DBSizeHuman = formatBytes(size)
+		snapshot.DBSize = size
+		snapshot.DBSizeHuman = formatBytes(size)
 	} else {
-		status.StorageWarnings = append(status.StorageWarnings, fmt.Sprintf("database file: %v", err))
+		snapshot.StorageWarnings = append(snapshot.StorageWarnings, fmt.Sprintf("database file: %v", err))
 	}
 
 	if size, err := fileSize(status.cfg.DatabasePath + "-wal"); err == nil {
-		status.DBWALSize = size
+		snapshot.DBWALSize = size
 	}
 
 	if size, err := fileSize(status.cfg.DatabasePath + "-shm"); err == nil {
-		status.DBSHMSize = size
+		snapshot.DBSHMSize = size
 	}
 
 	if bytes, files, err := dirUsage(status.cfg.FileStoragePath); err == nil {
-		status.UploadDirSize = bytes
-		status.UploadDirSizeHuman = formatBytes(bytes)
-		status.UploadFileCount = files
+		snapshot.UploadDirSize = bytes
+		snapshot.UploadDirSizeHuman = formatBytes(bytes)
+		snapshot.UploadFileCount = files
 	} else {
-		status.StorageWarnings = append(status.StorageWarnings, fmt.Sprintf("upload dir: %v", err))
+		snapshot.StorageWarnings = append(snapshot.StorageWarnings, fmt.Sprintf("upload dir: %v", err))
 	}
 
 	if status.db == nil {
-		status.DBWarning = append(status.DBWarning, "database unavailable: connection is nil")
+		snapshot.DBWarning = append(snapshot.DBWarning, "database unavailable: connection is nil")
 	} else {
-		ctx := c.Request.Context()
 		var err error
 		if err = status.db.PingContext(ctx); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("database unavailable: %v", err))
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("database unavailable: %v", err))
 		}
 
-		if status.Users, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM users"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.Users, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM users"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 
-		if status.Conversations, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM conversations"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.Conversations, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM conversations"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 
-		if status.Messages, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM messages"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.Messages, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM messages"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 
-		if status.UnreadMessages, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM messages WHERE read_at IS NULL"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.UnreadMessages, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM messages WHERE read_at IS NULL"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 
-		if status.Files, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM files"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.Files, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM files"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 
-		if status.UploadedBytes, err = queryInt64(ctx, status.db, "SELECT COALESCE(SUM(file_size), 0) FROM files"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.UploadedBytes, err = queryInt64(ctx, status.db, "SELECT COALESCE(SUM(file_size), 0) FROM files"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 
-		status.UploadedBytesHuman = formatBytes(status.UploadedBytes)
+		snapshot.UploadedBytesHuman = formatBytes(snapshot.UploadedBytes)
 
-		if status.MessagesLast24h, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM messages WHERE created_at >= datetime('now', '-1 day')"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.MessagesLast24h, err = queryInt64(ctx, status.db, "SELECT COUNT(*) FROM messages WHERE created_at >= datetime('now', '-1 day')"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 
-		if status.LatestMessageAt, err = queryString(ctx, status.db, "SELECT COALESCE(MAX(created_at), '') FROM messages"); err != nil {
-			status.DBWarning = append(status.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
+		if snapshot.LatestMessageAt, err = queryString(ctx, status.db, "SELECT COALESCE(MAX(created_at), '') FROM messages"); err != nil {
+			snapshot.DBWarning = append(snapshot.DBWarning, fmt.Sprintf("could not read database stats: %v", err))
 		}
 	}
 
-	c.JSON(http.StatusOK, status)
-
+	return snapshot
 }
 
 func queryInt64(ctx context.Context, db *sql.DB, query string) (int64, error) {

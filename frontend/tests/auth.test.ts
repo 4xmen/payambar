@@ -68,10 +68,23 @@ describe('PayambarAuth', () => {
   });
 
   describe('clearSession', () => {
-    it('calls storage.clear()', () => {
-      const storage = createMockStorage({ token: 'abc' });
+    it('removes only session keys and preserves other preferences', () => {
+      const storage = createMockStorage({
+        token: 'abc',
+        userId: '12',
+        username: 'alice',
+        displayName: 'Alice',
+        payambar_theme_pref: 'dark',
+        'payambar:e2ee:12:private_jwk': '{}',
+      });
       PayambarAuth.clearSession(storage);
-      expect(storage.clear).toHaveBeenCalled();
+      expect(storage.removeItem).toHaveBeenCalledWith('token');
+      expect(storage.removeItem).toHaveBeenCalledWith('userId');
+      expect(storage.removeItem).toHaveBeenCalledWith('username');
+      expect(storage.removeItem).toHaveBeenCalledWith('displayName');
+      expect(storage.getItem('payambar_theme_pref')).toBe('dark');
+      expect(storage.getItem('payambar:e2ee:12:private_jwk')).toBe('{}');
+      expect(storage.clear).not.toHaveBeenCalled();
     });
   });
 

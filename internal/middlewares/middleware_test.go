@@ -124,6 +124,36 @@ func TestCors(t *testing.T) {
 			t.Errorf("unexpected origin header: %s", w.Header().Get("Access-Control-Allow-Origin"))
 		}
 	})
+	t.Run("disallowed origin receives no cors headers", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		req.Header.Set("Origin", "https://evil.example")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("expected no allow-origin for disallowed origin, got %q", got)
+		}
+	})
+
+	t.Run("wildcard origin echoes concrete origin with credentials", func(t *testing.T) {
+		wildcardRouter := gin.New()
+		wildcardRouter.Use(Cors("*"))
+		wildcardRouter.GET("/ping", func(c *gin.Context) {
+			c.String(http.StatusOK, "pong")
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		req.Header.Set("Origin", "https://app.example")
+		w := httptest.NewRecorder()
+		wildcardRouter.ServeHTTP(w, req)
+
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example" {
+			t.Errorf("allow-origin = %q, want echoed origin", got)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+			t.Errorf("allow-credentials = %q, want true", got)
+		}
+	})
 }
 
 func TestServerErrorLogger(t *testing.T) {

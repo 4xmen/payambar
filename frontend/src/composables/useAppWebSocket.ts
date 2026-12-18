@@ -76,23 +76,28 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     wsIntentionalClose = false;
     wsConnected.value = false;
 
-    wsInstance = createConnection({
+    const socket = createConnection({
       wsUrl: WS_URL,
       token: auth.token.value!,
       onOpen: () => {
+        if (wsInstance !== socket) return;
         wsReconnectAttempts.value = 0;
         serverOffline.value = false;
         wsConnected.value = true;
       },
       onMessage: (data) => {
+        if (wsInstance !== socket) return;
         handleWebSocketMessage(data);
       },
       onError: () => {
+        if (wsInstance !== socket) return;
         if (!auth.isAuthed.value || wsIntentionalClose) return;
         serverOffline.value = true;
         wsConnected.value = false;
       },
       onClose: () => {
+        // Ignore close events from sockets that were already replaced.
+        if (wsInstance !== socket) return;
         const intentionalClose = wsIntentionalClose;
         wsInstance = null;
         wsConnected.value = false;
@@ -125,6 +130,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         }, delay);
       },
     });
+    wsInstance = socket;
   }
 
   async function handleWebSocketMessage(data: any) {
@@ -146,13 +152,16 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         avatar_url: null,
       };
 
-      call.setIncomingCall({
-        sender_id: Number(data.sender_id),
-        username: sender.username,
-        displayName: sender.display_name,
-        avatar_url: sender.avatar_url,
-        offer: data.payload.offer,
-      });
+      call.setIncomingCall(
+        {
+          sender_id: Number(data.sender_id),
+          username: sender.username,
+          displayName: sender.display_name,
+          avatar_url: sender.avatar_url,
+          offer: data.payload.offer,
+        },
+        sendWsJson
+      );
 
       // Notify caller that we are actively ringing
       sendWsJson({
@@ -178,7 +187,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         call.outgoingCall.value &&
         Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id)
       ) {
-        await call.handleCallAnswer(data.payload.answer);
+        await call.handleCallAnswer(data.payload.answer, sendWsJson);
       }
     } else if (data.type === 'ice_candidate') {
       await call.handleIncomingIceCandidate(data.payload?.candidate);
@@ -206,18 +215,18 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         data
       );
       const incomingContent = normalizedMessage.content;
-      const senderId = Number(data.sender_id);
+      const senderId = Number(normalizedMessage.sender_id);
       const isFromMe = senderId === Number(auth.userId.value);
       const { convUser } = applyIncomingMessage(
         msgs.messages,
         auth.userId.value || 0,
-        data,
+        normalizedMessage,
         incomingContent
       );
 
       convs.updateConversationLastMessage(
         convUser,
-        data.created_at || new Date().toISOString(),
+        normalizedMessage.created_at || new Date().toISOString(),
         msgs.messages
       );
 

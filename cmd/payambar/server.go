@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -29,8 +30,14 @@ import (
 
 func RunServer(cfg *config.Config) error {
 	// Ensure data directories exist
-	os.MkdirAll(cfg.FileStoragePath, 0755)
-	os.MkdirAll("/data", 0755)
+	if err := os.MkdirAll(cfg.FileStoragePath, 0755); err != nil {
+		return fmt.Errorf("failed to create file storage directory: %w", err)
+	}
+	if dbDir := filepath.Dir(cfg.DatabasePath); dbDir != "." && dbDir != "" {
+		if err := os.MkdirAll(dbDir, 0755); err != nil {
+			return fmt.Errorf("failed to create database directory: %w", err)
+		}
+	}
 	// Initialize database
 	database, err := db.New(cfg.DatabasePath)
 	if err != nil {
@@ -267,14 +274,6 @@ func firstLocalIPv4() string {
 }
 
 func serveStatics(router *gin.Engine) {
-	staticAssets, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		log.Printf("Warning: Could not embed static files: %v", err)
-		router.NoRoute(func(c *gin.Context) {
-			c.JSON(404, gin.H{"error": __("not found")})
-		})
-	}
-
 	router.GET("/favicon.svg", serveIcon("favicon.svg", "image/svg+xml"))
 	router.GET("/favicon.ico", serveIcon("favicon.ico", "image/x-icon"))
 	router.GET("/favicon-96.png", serveIcon("favicon-96.png", "image/png"))
@@ -375,9 +374,6 @@ func serveStatics(router *gin.Engine) {
 		c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", data)
 	})
-
-	// Ensure staticAssets is used (required by Go compiler)
-	_ = staticAssets
 }
 
 // Serve PWA icons

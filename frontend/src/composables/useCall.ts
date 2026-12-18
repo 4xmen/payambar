@@ -226,7 +226,10 @@ export function useCall() {
     }
   }
 
-  function setIncomingCall(callData: IncomingCall) {
+  function setIncomingCall(
+    callData: IncomingCall,
+    sendWsMessage?: (msg: Record<string, unknown>) => void
+  ) {
     clearCallTimeouts();
     incomingCall.value = callData;
     playRingtone();
@@ -236,12 +239,20 @@ export function useCall() {
       if (incomingCall.value) {
         stopAllSounds();
         dismissCallNotification();
+        sendWsMessage?.({
+          type: 'call_reject',
+          receiver_id: Number(callData.sender_id),
+          payload: { reason: 'timeout' },
+        });
         incomingCall.value = null;
       }
     }, 45000);
   }
 
-  async function acceptCall(sendWsMessage: (msg: Record<string, unknown>) => void) {
+  async function acceptCall(
+    sendWsMessage: (msg: Record<string, unknown>) => void,
+    onSaveCallLog?: (otherUserId: number, text: string) => void
+  ) {
     if (!incomingCall.value) return;
     clearCallTimeouts();
     stopAllSounds();
@@ -282,7 +293,7 @@ export function useCall() {
       };
 
       setupMediaSession(activeCall.value.displayName || activeCall.value.username, () => {
-        endCall({ isInitiator: true, sendWsMessage });
+        endCall({ isInitiator: true, sendWsMessage, onSaveCallLog });
       });
 
       await dismissCallNotification();
@@ -291,7 +302,7 @@ export function useCall() {
     } catch (err) {
       console.error('Failed to accept call:', err);
       useToast().showToast('خطا در دسترسی به میکروفون', 'error');
-      rejectCall(sendWsMessage);
+      rejectCall(sendWsMessage, onSaveCallLog);
     }
   }
 
@@ -302,6 +313,7 @@ export function useCall() {
     clearCallTimeouts();
     stopAllSounds();
     dismissCallNotification();
+    pendingAutoAnswer.value = false;
     if (!incomingCall.value) return;
     sendWsMessage({
       type: 'call_reject',
@@ -327,6 +339,7 @@ export function useCall() {
     cleanupMediaSession();
     dismissCallNotification();
     isMuted.value = false;
+    pendingAutoAnswer.value = false;
 
     if (activeCall.value) {
       if (isInitiator && sendWsMessage) {
@@ -368,7 +381,11 @@ export function useCall() {
     incomingCall.value = null;
   }
 
-  async function handleCallAnswer(answer: RTCSessionDescriptionInit) {
+  async function handleCallAnswer(
+    answer: RTCSessionDescriptionInit,
+    sendWsMessage?: (msg: Record<string, unknown>) => void,
+    onSaveCallLog?: (otherUserId: number, text: string) => void
+  ) {
     if (!outgoingCall.value || !peerConnection.value) return;
     clearCallTimeouts();
     stopAllSounds();
@@ -385,11 +402,12 @@ export function useCall() {
       startCallTimer();
       acquireWakeLock();
       setupMediaSession(activeCall.value.displayName || activeCall.value.username, () => {
-        endCall({ isInitiator: true });
+        endCall({ isInitiator: true, sendWsMessage, onSaveCallLog });
       });
       await dismissCallNotification();
     } catch (err) {
       console.error('[WebRTC] Error handling call_answer:', err);
+      endCall({ isInitiator: true, sendWsMessage, onSaveCallLog });
     }
   }
 

@@ -77,6 +77,11 @@ func Firewall() gin.HandlerFunc {
 		path := strings.ToLower(c.Request.URL.Path)
 		ua := strings.ToLower(c.Request.UserAgent())
 
+		if isBlocked(ip) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+
 		if strings.HasPrefix(path, "/api/files/") {
 			c.Next()
 			return
@@ -86,11 +91,6 @@ func Firewall() gin.HandlerFunc {
 			blockIP(ip)
 			log.Println("IP BLOCKED:", ip)
 			c.AbortWithStatus(http.StatusForbidden)
-		}
-
-		if isBlocked(ip) {
-			c.AbortWithStatus(http.StatusForbidden)
-			return
 		}
 
 		if strings.TrimSpace(ua) == "" {

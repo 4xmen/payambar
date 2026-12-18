@@ -27,10 +27,13 @@ export async function subscribePush(apiUrl: string, token: string): Promise<void
   const { vapid_public_key } = await vapidRes.json();
 
   const reg = await navigator.serviceWorker.ready;
-  const subscription = await reg.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: urlBase64ToUint8Array(vapid_public_key) as BufferSource,
-  });
+  let subscription = await reg.pushManager.getSubscription();
+  if (!subscription) {
+    subscription = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(vapid_public_key) as BufferSource,
+    });
+  }
 
   const subJSON = subscription.toJSON();
   const res = await fetch(`${apiUrl}/push/subscribe`, {

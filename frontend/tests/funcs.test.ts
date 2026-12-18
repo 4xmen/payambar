@@ -200,6 +200,9 @@ describe('PayambarFuncs', () => {
       expect(PayambarFuncs.isAudioMessage({ file_url: '/x', file_name: 'voice-1.ogg' })).toBe(true);
       expect(PayambarFuncs.isAudioMessage({ file_url: '/x', file_content_type: 'audio/webm' })).toBe(true);
       expect(PayambarFuncs.isAudioMessage({ file_url: '/a.png' })).toBe(false);
+      expect(
+        PayambarFuncs.isAudioMessage({ file_url: '/video.webm', file_content_type: 'video/webm' })
+      ).toBe(false);
     });
 
     it('identifies image messages', () => {
@@ -215,6 +218,9 @@ describe('PayambarFuncs', () => {
       expect(PayambarFuncs.isVideoMessage({ file_url: '/x', file_content_type: 'video/webm' })).toBe(true);
       expect(PayambarFuncs.isVideoMessage({ file_url: '/a.mov' })).toBe(true);
       expect(PayambarFuncs.isVideoMessage({ file_url: '/a.mp3' })).toBe(false);
+      expect(
+        PayambarFuncs.isVideoMessage({ file_url: '/voice.webm', file_name: 'voice-1.webm' })
+      ).toBe(false);
     });
   });
 

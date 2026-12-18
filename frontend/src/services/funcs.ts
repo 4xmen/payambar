@@ -228,16 +228,19 @@ export function getMessageFileName(msg: Partial<Message> | null | undefined): st
 export function isAudioMessage(msg: Partial<Message> | null | undefined): boolean {
   if (!msg || !msg.file_url) return false;
   const fileName = getMessageFileName(msg);
-  if (fileName.startsWith('voice-')) return true;
   const contentType =
     typeof msg.file_content_type === 'string' ? msg.file_content_type.toLowerCase() : '';
   if (contentType.startsWith('audio/')) return true;
+  if (contentType.startsWith('video/')) return false;
+  if (fileName.startsWith('voice-')) return true;
   return (
-    fileName.endsWith('.webm') ||
     fileName.endsWith('.ogg') ||
+    fileName.endsWith('.opus') ||
     fileName.endsWith('.mp3') ||
     fileName.endsWith('.wav') ||
-    fileName.endsWith('.m4a')
+    fileName.endsWith('.m4a') ||
+    fileName.endsWith('.aac') ||
+    fileName.endsWith('.flac')
   );
 }
 
@@ -260,11 +263,12 @@ export function isImageMessage(msg: Partial<Message> | null | undefined): boolea
 
 export function isVideoMessage(msg: Partial<Message> | null | undefined): boolean {
   if (!msg || !msg.file_url) return false;
-  if (isAudioMessage(msg)) return false;
   const contentType =
     typeof msg.file_content_type === 'string' ? msg.file_content_type.toLowerCase() : '';
+  if (contentType.startsWith('audio/')) return false;
   if (contentType.startsWith('video/')) return true;
   const fileName = getMessageFileName(msg);
+  if (fileName.startsWith('voice-')) return false;
   return (
     fileName.endsWith('.mp4') ||
     fileName.endsWith('.webm') ||

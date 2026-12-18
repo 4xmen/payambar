@@ -8,6 +8,7 @@ const PRECACHE_URLS = [
   '/manifest.json',
   '/favicon.svg',
   '/favicon.ico',
+  '/favicon-96.png',
   '/favicon-192.png',
   '/favicon-512.png',
   '/favicon-maskable-192.png',
@@ -88,21 +89,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // API calls: network-first, cache fallback
+  // Authenticated API responses must never be cached or served cross-session.
+  // Leave these requests to the network/browser instead of the service worker.
   if (url.pathname.startsWith('/api/')) {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, clone).catch(() => {});
-            });
-          }
-          return response;
-        })
-        .catch(() => caches.match(event.request).then((cached) => cached || Response.error()))
-    );
     return;
   }
 

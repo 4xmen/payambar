@@ -102,11 +102,54 @@ func PanicRecovery() gin.HandlerFunc {
 }
 
 func Cors(CORSOrigins string) gin.HandlerFunc {
+	allowedOrigins := make([]string, 0)
+	allowAll := false
+	for _, part := range strings.Split(CORSOrigins, ",") {
+		origin := strings.TrimSpace(part)
+		if origin == "" {
+			continue
+		}
+		if origin == "*" {
+			allowAll = true
+			continue
+		}
+		allowedOrigins = append(allowedOrigins, origin)
+	}
+
 	return func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", CORSOrigins)
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		requestOrigin := strings.TrimSpace(c.GetHeader("Origin"))
+		allowOrigin := ""
+
+		if requestOrigin == "" {
+			// No Origin header: preserve a configured origin for non-browser
+			// clients/tests instead of emitting a credentials-unsafe "*".
+			if len(allowedOrigins) > 0 {
+				allowOrigin = allowedOrigins[0]
+			} else if allowAll {
+				allowOrigin = "*"
+			}
+		} else if allowAll {
+			// Echo the concrete origin because credentials are allowed; "*"
+			// is invalid with Access-Control-Allow-Credentials: true.
+			allowOrigin = requestOrigin
+		} else {
+			for _, origin := range allowedOrigins {
+				if origin == requestOrigin {
+					allowOrigin = requestOrigin
+					break
+				}
+			}
+		}
+
+		if allowOrigin != "" {
+			c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+			if allowOrigin != "*" {
+				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
+			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			c.Writer.Header().Add("Vary", "Origin")
+		}
 
 		if c.Request.Method == "OPTIONS" {
 			c.AbortWithStatus(204)

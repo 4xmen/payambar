@@ -1,0 +1,15 @@
+.git
+.gitignore
+.github
+.idea
+.DS_Store
+.env
+.env.*
+!.env.example
+data
+bin
+coverage.out
+frontend/node_modules
+frontend/dist
+cmd/payambar/static
+scripts

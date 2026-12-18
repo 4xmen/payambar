@@ -115,6 +115,10 @@ export function useE2EE() {
           (!options.deviceId || d.device_id === options.deviceId)
       );
       if (matched) return matched;
+      // A specific historical key/device was requested and no longer exists;
+      // falling back to another device key would silently decrypt with the
+      // wrong key pair.
+      return null;
     }
 
     return devices[0] || null;
@@ -279,7 +283,7 @@ export function useE2EE() {
     if (!msg?.encrypted || !msg?.ciphertext || !msg?.iv) return msg;
     try {
       if (!e2ee.privateJwk && myUserId && typeof window !== 'undefined') {
-        const storagePrefix = `e2ee:${myUserId}`;
+        const storagePrefix = `payambar:e2ee:${myUserId}`;
         const storedPrivate = localStorage.getItem(`${storagePrefix}:private_jwk`);
         const storedPublic = localStorage.getItem(`${storagePrefix}:public_jwk`);
         const storedDeviceId = localStorage.getItem(`${storagePrefix}:device_id`);

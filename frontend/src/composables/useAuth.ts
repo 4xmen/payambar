@@ -58,9 +58,8 @@ export function useAuth() {
     token.value = data.token;
     userId.value = Number(data.user_id);
     username.value = data.username;
-    if (data.display_name) {
-      profileDisplayName.value = data.display_name;
-    }
+    profileDisplayName.value = data.display_name || '';
+    myAvatarUrl.value = null;
     persistSession(undefined, {
       token: data.token,
       userId: Number(data.user_id),

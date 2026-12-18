@@ -181,14 +181,17 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 		return
 	}
 
-	limitStr := c.DefaultQuery("limit", "50")
-	offsetStr := c.DefaultQuery("offset", "0")
-
-	limit, _ := strconv.Atoi(limitStr)
-	offset, _ := strconv.Atoi(offsetStr)
-
+	limit := 50
+	if parsed, err := strconv.Atoi(c.DefaultQuery("limit", "50")); err == nil && parsed > 0 {
+		limit = parsed
+	}
 	if limit > 100 {
 		limit = 100
+	}
+
+	offset := 0
+	if parsed, err := strconv.Atoi(c.DefaultQuery("offset", "0")); err == nil && parsed >= 0 {
+		offset = parsed
 	}
 
 	currentUserID := userID.(int)
@@ -714,9 +717,15 @@ func (h *MessageHandler) MarkConversationAsRead(c *gin.Context) {
 	ids := make([]int, 0, 16)
 	for rows.Next() {
 		var id int
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
+		if err := rows.Scan(&id); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update message")})
+			return
 		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update message")})
+		return
 	}
 	rows.Close()
 
@@ -790,7 +799,7 @@ func (h *MessageHandler) DeleteMessage(c *gin.Context) {
 		return
 	}
 
-	if filePath.Valid && filePath.String != "" {
+	if filePath.Valid && filePath.String != "" && isLocalUploadPath(h.uploadDir, filePath.String) {
 		_ = os.Remove(filePath.String)
 	}
 
@@ -1195,18 +1204,22 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	senderID := userID.(int)
 
-	// Create message for the file
-	result, err := h.db.ExecContext(ctx, `
-		INSERT INTO messages (sender_id, receiver_id, content, status, created_at)
-		VALUES (?, ?, ?, 'sent', CURRENT_TIMESTAMP)
-	`, userID.(int), receiverID, "[فایل]")
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to create message")})
+	if receiverID <= 0 || receiverID == senderID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": __("invalid receiver_id")})
 		return
 	}
 
-	messageID, _ := result.LastInsertId()
+	var receiverExists bool
+	if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id = ?)", receiverID).Scan(&receiverExists); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch user")})
+		return
+	}
+	if !receiverExists {
+		c.JSON(http.StatusNotFound, gin.H{"error": __("participant not found")})
+		return
+	}
 
 	safeFilename := filepath.Base(header.Filename)
 	contentType := header.Header.Get("Content-Type")
@@ -1243,12 +1256,40 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 		}
 	}
 
-	// Save file record
-	_, err = h.db.ExecContext(ctx, `
+	ctx = c.Request.Context()
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		_ = os.Remove(uploadPath)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to start transaction")})
+		return
+	}
+	defer tx.Rollback()
+
+	// Create the message and file record atomically so a failed save never
+	// leaves an orphaned message or file row behind.
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO messages (sender_id, receiver_id, content, status, created_at)
+		VALUES (?, ?, ?, 'sent', CURRENT_TIMESTAMP)
+	`, senderID, receiverID, "📎 "+safeFilename)
+	if err != nil {
+		_ = os.Remove(uploadPath)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to create message")})
+		return
+	}
+
+	messageID, _ := result.LastInsertId()
+
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO files (message_id, file_name, file_path, file_size, content_type, created_at)
 		VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-	`, messageID, safeFilename, uploadPath, fileSize, contentType)
-	if err != nil {
+	`, messageID, safeFilename, uploadPath, fileSize, contentType); err != nil {
+		_ = os.Remove(uploadPath)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to save file record")})
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		_ = os.Remove(uploadPath)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to save file record")})
 		return
 	}
@@ -1259,7 +1300,7 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 	if h.broadcaster != nil {
 		h.broadcaster.BroadcastMessage(
 			int(messageID),
-			userID.(int),
+			senderID,
 			receiverID,
 			"📎 "+safeFilename,
 			"sent",
@@ -1343,6 +1384,17 @@ func (h *MessageHandler) UploadAvatar(c *gin.Context) {
 	}
 
 	// Always save compressed avatar as .jpg
+	ctx := c.Request.Context()
+	var oldAvatar sql.NullString
+	if err := h.db.QueryRowContext(ctx, `SELECT avatar_url FROM users WHERE id = ?`, userID.(int)).Scan(&oldAvatar); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": __("user not found")})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch user")})
+		return
+	}
+
 	filename := "avatar_" + strconv.Itoa(userID.(int)) + "_" + strconv.FormatInt(time.Now().UnixNano(), 10) + ".jpg"
 	uploadPath := filepath.Join(h.uploadDir, filename)
 
@@ -1352,28 +1404,21 @@ func (h *MessageHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
-
-	// Delete old avatar file if exists (using NullString to prevent scanning error on NULL)
-	var oldAvatar sql.NullString
-	err = h.db.QueryRowContext(ctx, `SELECT avatar_url FROM users WHERE id = ?`, userID.(int)).Scan(&oldAvatar)
-	if err == nil && oldAvatar.Valid && oldAvatar.String != "" {
-		// Delete old avatar file
-		oldAvatarFilePath, exists := localPathFromAvatarURL(oldAvatar.String, h.uploadDir)
-		if exists {
-			_ = os.Remove(oldAvatarFilePath)
-		}
-	}
-
-	// Update user's avatar_url
+	// Update user's avatar_url before deleting the previous file so a failed
+	// update never leaves the account pointing at a removed avatar.
 	avatarURL := "/api/files/" + filename
-	_, err = h.db.ExecContext(ctx, `
+	if _, err := h.db.ExecContext(ctx, `
 		UPDATE users SET avatar_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-	`, avatarURL, userID.(int))
-
-	if err != nil {
+	`, avatarURL, userID.(int)); err != nil {
+		_ = os.Remove(uploadPath)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update avatar")})
 		return
+	}
+
+	if oldAvatar.Valid && oldAvatar.String != "" && oldAvatar.String != avatarURL {
+		if oldAvatarFilePath, exists := localPathFromAvatarURL(oldAvatar.String, h.uploadDir); exists && isLocalUploadPath(h.uploadDir, oldAvatarFilePath) {
+			_ = os.Remove(oldAvatarFilePath)
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -1464,6 +1509,16 @@ func (h *MessageHandler) DeleteAccount(c *gin.Context) {
 	`)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete conversations")})
+		return
+	}
+
+	if _, err = tx.ExecContext(ctx, "DELETE FROM user_device_keys WHERE user_id = ?", currentUserID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete user data")})
+		return
+	}
+
+	if _, err = tx.ExecContext(ctx, "DELETE FROM push_subscriptions WHERE user_id = ?", currentUserID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete user data")})
 		return
 	}
 
@@ -1667,6 +1722,10 @@ func (h *MessageHandler) GetMyProfile(c *gin.Context) {
 	`, userID.(int)).Scan(&user.ID, &user.Username, &user.DisplayName, &user.AvatarURL, &user.CreatedAt)
 
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": __("user not found")})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch profile")})
 		return
 	}

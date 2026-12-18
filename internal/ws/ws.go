@@ -206,17 +206,26 @@ func (h *Hub) BroadcastMessage(messageID, senderID, receiverID int, content, sta
 		FileURL:    fileURL,
 		FileType:   fileType,
 	}
-	h.broadcast <- msg
+	h.enqueueBroadcast(msg)
 }
 
 // BroadcastStatusUpdate notifies participants that a message changed status.
 func (h *Hub) BroadcastStatusUpdate(messageID, senderID, receiverID int, status string) {
-	h.broadcast <- &MessageEvent{
+	h.enqueueBroadcast(&MessageEvent{
 		Type:       "status_update",
 		MessageID:  messageID,
 		Status:     status,
 		SenderID:   senderID,
 		ReceiverID: receiverID,
+	})
+}
+
+func (h *Hub) enqueueBroadcast(msg interface{}) bool {
+	select {
+	case h.broadcast <- msg:
+		return true
+	case <-h.stop:
+		return false
 	}
 }
 
@@ -244,11 +253,12 @@ func (h *Hub) markPendingDelivered(userID int) {
 			updated = append(updated, p)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		log.Printf("markPendingDelivered rows: %v", err)
+	}
 	rows.Close()
 	for _, p := range updated {
-		select {
-		case h.broadcast <- &MessageEvent{Type: "status_update", MessageID: p.id, Status: "delivered", SenderID: p.sender, ReceiverID: userID}:
-		case <-h.stop:
+		if !h.enqueueBroadcast(&MessageEvent{Type: "status_update", MessageID: p.id, Status: "delivered", SenderID: p.sender, ReceiverID: userID}) {
 			return
 		}
 	}
@@ -267,6 +277,11 @@ func (h *Hub) Run() {
 			return
 		case client := <-h.register:
 			h.mu.Lock()
+			if existing, ok := h.clients[client.userID]; ok && existing != client {
+				// Replace a stale connection for the same user; its writePump
+				// will exit and its unregister event is ignored by identity check.
+				close(existing.send)
+			}
 			h.clients[client.userID] = client
 			var pendingOffer *MessageEvent
 			if pending, ok := h.pendingCalls[client.userID]; ok {
@@ -290,7 +305,7 @@ func (h *Hub) Run() {
 
 		case client := <-h.unregister:
 			h.mu.Lock()
-			if _, ok := h.clients[client.userID]; ok {
+			if current, ok := h.clients[client.userID]; ok && current == client {
 				delete(h.clients, client.userID)
 				close(client.send)
 			}
@@ -427,7 +442,12 @@ func (h *Hub) HandleWebSocket(c *gin.Context) {
 		send:   make(chan interface{}, 256),
 	}
 
-	h.register <- client
+	select {
+	case h.register <- client:
+	case <-h.stop:
+		conn.Close()
+		return
+	}
 
 	go client.readPump()
 	go client.writePump()
@@ -435,10 +455,14 @@ func (h *Hub) HandleWebSocket(c *gin.Context) {
 
 func (c *Client) readPump() {
 	defer func() {
-		c.hub.unregister <- c
+		select {
+		case c.hub.unregister <- c:
+		case <-c.hub.stop:
+		}
 		c.conn.Close()
 	}()
 
+	c.conn.SetReadLimit(1 << 20)
 	c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	c.conn.SetPongHandler(func(string) error {
 		c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -474,7 +498,15 @@ func (c *Client) readPump() {
 
 func (c *Client) handleMessageEvent(rawEvent interface{}) {
 	event := parseInboundEvent(rawEvent)
-	if event == nil || event.ReceiverID <= 0 {
+	if event == nil || event.ReceiverID <= 0 || event.ReceiverID == c.userID {
+		return
+	}
+	if c.hub == nil || c.hub.db == nil {
+		return
+	}
+
+	var receiverExists bool
+	if err := c.hub.db.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE id = ?)", event.ReceiverID).Scan(&receiverExists); err != nil || !receiverExists {
 		return
 	}
 
@@ -544,12 +576,12 @@ func (c *Client) handleMessageEvent(rawEvent interface{}) {
 		CreatedAt:      time.Now(),
 	}
 
-	c.hub.broadcast <- msg
+	c.hub.enqueueBroadcast(msg)
 }
 
 func (c *Client) handleSignalingEvent(rawEvent interface{}) {
 	event := parseInboundEvent(rawEvent)
-	if event == nil || event.ReceiverID <= 0 {
+	if event == nil || event.ReceiverID <= 0 || event.ReceiverID == c.userID {
 		return
 	}
 
@@ -560,12 +592,15 @@ func (c *Client) handleSignalingEvent(rawEvent interface{}) {
 		Payload:    event.Payload,
 	}
 
-	c.hub.broadcast <- msg
+	c.hub.enqueueBroadcast(msg)
 }
 
 func (c *Client) handleMarkDelivered(rawEvent interface{}) {
 	event := parseInboundEvent(rawEvent)
 	if event == nil || event.MessageID <= 0 {
+		return
+	}
+	if c.hub == nil || c.hub.db == nil {
 		return
 	}
 
@@ -591,12 +626,15 @@ func (c *Client) handleMarkDelivered(rawEvent interface{}) {
 		ReceiverID: c.userID,
 	}
 
-	c.hub.broadcast <- msg
+	c.hub.enqueueBroadcast(msg)
 }
 
 func (c *Client) handleMarkRead(rawEvent interface{}) {
 	event := parseInboundEvent(rawEvent)
 	if event == nil || event.MessageID <= 0 {
+		return
+	}
+	if c.hub == nil || c.hub.db == nil {
 		return
 	}
 
@@ -623,7 +661,7 @@ func (c *Client) handleMarkRead(rawEvent interface{}) {
 		ReceiverID: c.userID,
 	}
 
-	c.hub.broadcast <- msg
+	c.hub.enqueueBroadcast(msg)
 }
 
 func (c *Client) writePump() {

@@ -47,7 +47,7 @@ export function persistSession(
 export function clearSession(storage?: Storage): void {
   const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
   if (store) {
-    store.clear();
+    Object.values(STORAGE_KEYS).forEach((key) => store.removeItem(key));
   }
 }
 
