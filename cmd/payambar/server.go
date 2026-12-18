@@ -308,17 +308,6 @@ func serveStatics(router *gin.Engine) {
 		c.Data(http.StatusOK, "application/javascript", data)
 	})
 
-	// Serve static files (CSS, JS with cache)
-	router.GET("/styles.css", func(c *gin.Context) {
-		data, err := fs.ReadFile(staticFS, "static/styles.css")
-		if err != nil {
-			c.JSON(404, gin.H{"error": __("not found")})
-			return
-		}
-		c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		c.Data(http.StatusOK, "text/css; charset=utf-8", data)
-	})
-
 	// Serve fonts
 	router.GET("/fonts/*filepath", func(c *gin.Context) {
 		file := strings.TrimPrefix(c.Param("filepath"), "/")

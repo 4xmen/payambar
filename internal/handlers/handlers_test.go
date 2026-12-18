@@ -581,6 +581,17 @@ func TestMessages(t *testing.T) {
 		if w.Code != http.StatusForbidden {
 			t.Errorf("Mark other's message status = %d, want 403", w.Code)
 		}
+
+		// Try to mark it as read by user2 (sender, not receiver)
+		req = httptest.NewRequest("PUT", "/api/messages/"+strconv.FormatInt(msgID2, 10)+"/read", nil)
+		req.Header.Set("Authorization", "Bearer "+token2)
+		w = httptest.NewRecorder()
+
+		testRouter.ServeHTTP(w, req)
+
+		if w.Code != http.StatusForbidden {
+			t.Errorf("Mark other's message as read status = %d, want 403", w.Code)
+		}
 	})
 
 	_ = token1 // silence unused variable warning
@@ -1356,4 +1367,3 @@ func TestUploadAvatar(t *testing.T) {
 		}
 	})
 }
-

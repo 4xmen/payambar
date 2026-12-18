@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"io"
@@ -595,6 +596,15 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"conversations": conversations})
 }
 
+func (h *MessageHandler) messageBelongsToReceiver(ctx context.Context, messageID, receiverID int) (bool, error) {
+	var exists bool
+	err := h.db.QueryRowContext(ctx,
+		"SELECT EXISTS(SELECT 1 FROM messages WHERE id = ? AND receiver_id = ?)",
+		messageID, receiverID,
+	).Scan(&exists)
+	return exists, err
+}
+
 // MarkAsDelivered marks a message as delivered
 func (h *MessageHandler) MarkAsDelivered(c *gin.Context) {
 	userID, exists := c.Get("user_id")
@@ -613,27 +623,35 @@ func (h *MessageHandler) MarkAsDelivered(c *gin.Context) {
 	currentUserID := userID.(int)
 	ctx := c.Request.Context()
 
-	// Verify message belongs to current user as receiver
-	var receiverID int
-	err = h.db.QueryRowContext(ctx, "SELECT receiver_id FROM messages WHERE id = ?", messageID).Scan(&receiverID)
-	if err != nil || receiverID != currentUserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": __("cannot mark this message")})
-		return
-	}
-
+	// Update atomically only when the message belongs to the current user as receiver.
 	var senderID int
 	err = h.db.QueryRowContext(ctx, `
 		UPDATE messages 
 		SET status = 'delivered', delivered_at = CURRENT_TIMESTAMP
-		WHERE id = ? AND status = 'sent'
+		WHERE id = ? AND receiver_id = ? AND status = 'sent'
 		RETURNING sender_id
-	`, messageID).Scan(&senderID)
+	`, messageID, currentUserID).Scan(&senderID)
 
-	if err != nil && err != sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
+		belongs, checkErr := h.messageBelongsToReceiver(ctx, messageID, currentUserID)
+		if checkErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update message")})
+			return
+		}
+		if !belongs {
+			c.JSON(http.StatusForbidden, gin.H{"error": __("cannot mark this message")})
+			return
+		}
+		// Already delivered (or no longer in 'sent' state); treat as idempotent.
+		c.JSON(http.StatusOK, gin.H{"status": "delivered"})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update message")})
 		return
 	}
-	if err == nil && h.statusBC != nil {
+
+	if h.statusBC != nil {
 		h.statusBC.BroadcastStatusUpdate(messageID, senderID, currentUserID, "delivered")
 	}
 
@@ -658,14 +676,7 @@ func (h *MessageHandler) MarkAsRead(c *gin.Context) {
 	currentUserID := userID.(int)
 	ctx := c.Request.Context()
 
-	// Verify message belongs to current user as receiver
-	var receiverID int
-	err = h.db.QueryRowContext(ctx, "SELECT receiver_id FROM messages WHERE id = ?", messageID).Scan(&receiverID)
-	if err != nil || receiverID != currentUserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": __("cannot mark this message")})
-		return
-	}
-
+	// Update atomically only when the message belongs to the current user as receiver.
 	var senderID int
 	err = h.db.QueryRowContext(ctx, `
 		UPDATE messages 
@@ -675,11 +686,26 @@ func (h *MessageHandler) MarkAsRead(c *gin.Context) {
 		RETURNING sender_id
 	`, messageID, currentUserID).Scan(&senderID)
 
-	if err != nil && err != sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
+		belongs, checkErr := h.messageBelongsToReceiver(ctx, messageID, currentUserID)
+		if checkErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update message")})
+			return
+		}
+		if !belongs {
+			c.JSON(http.StatusForbidden, gin.H{"error": __("cannot mark this message")})
+			return
+		}
+		// Already read; treat as idempotent.
+		c.JSON(http.StatusOK, gin.H{"status": "read"})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update message")})
 		return
 	}
-	if err == nil && h.statusBC != nil {
+
+	if h.statusBC != nil {
 		h.statusBC.BroadcastStatusUpdate(messageID, senderID, currentUserID, "read")
 	}
 
