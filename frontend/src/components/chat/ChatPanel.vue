@@ -29,6 +29,7 @@ const props = defineProps<{
   recordingLevels?: number[];
   uploadingFile: boolean;
   sendingVoice: boolean;
+  replyingTo?: Message | null;
 }>();
 
 const emit = defineEmits<{
@@ -39,6 +40,10 @@ const emit = defineEmits<{
   (e: 'close-message-menu'): void;
   (e: 'copy-message', msg: Message): void;
   (e: 'delete-message', msg: Message): void;
+  (e: 'reply-message', msg: Message): void;
+  (e: 'react-message', msg: Message, emoji: string): void;
+  (e: 'toggle-reaction', msg: Message, emoji: string): void;
+  (e: 'cancel-reply'): void;
   (e: 'send-message'): void;
   (e: 'select-file', file: File): void;
   (e: 'toggle-voice'): void;
@@ -163,6 +168,7 @@ defineExpose({
       @pull-move="emit('pull-move', $event)"
       @pull-end="emit('pull-end')"
       @preview-image="(url) => previewImageUrl = url"
+      @toggle-reaction="(m, emoji) => emit('toggle-reaction', m, emoji)"
     />
 
     <!-- Floating Scroll to Bottom Button -->
@@ -193,6 +199,8 @@ defineExpose({
       :my-user-id="myUserId"
       @copy="emit('copy-message', $event)"
       @delete="emit('delete-message', $event)"
+      @reply="emit('reply-message', $event)"
+      @react="(m, emoji) => emit('react-message', m, emoji)"
       @close="emit('close-message-menu')"
     />
 
@@ -205,10 +213,12 @@ defineExpose({
       :recording-levels="recordingLevels"
       :uploading-file="uploadingFile"
       :sending-voice="sendingVoice"
+      :replying-to="replyingTo"
       @send="emit('send-message')"
       @select-file="emit('select-file', $event)"
       @toggle-voice="emit('toggle-voice')"
       @cancel-voice="emit('cancel-voice')"
+      @cancel-reply="emit('cancel-reply')"
     />
 
     <!-- In-App Image Viewer / Lightbox -->

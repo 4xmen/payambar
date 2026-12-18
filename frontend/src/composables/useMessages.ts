@@ -9,12 +9,15 @@ import {
   fetchMessages,
   hasMoreMessages as hasMoreHelper,
   removeMessageById as removeMessageByIdHelper,
+  toggleReaction as toggleReactionApi,
+  updateMessageReactions,
   upsertOfflineFileMessage,
 } from '../services/messages';
 
 const messages = reactive<Record<number, Message[]>>({});
 const loadingMessages = ref<boolean>(false);
 const loadingOlderMessages = ref<boolean>(false);
+const replyingTo = ref<Message | null>(null);
 const hasMoreMessages = reactive<Record<number, boolean>>({});
 const messageText = ref<string>('');
 const uploadingFile = ref<boolean>(false);
@@ -138,17 +141,20 @@ export function useMessages() {
     receiverId,
     content,
     clientMessageId,
+    replyToId,
   }: {
     myUserId: number;
     receiverId: number;
     content: string;
     clientMessageId: string;
+    replyToId?: number | null;
   }): Message {
     const msg = buildOptimisticTextMessage({
       userId: myUserId,
       receiverId,
       content,
       clientMessageId,
+      replyToId,
     });
     if (!messages[receiverId]) {
       messages[receiverId] = [];
@@ -163,17 +169,22 @@ export function useMessages() {
     myUserId,
     file,
     isWsOpen,
+    replyToId,
   }: {
     token: string;
     receiverId: number;
     myUserId: number;
     file: File;
     isWsOpen: boolean;
+    replyToId?: number | null;
   }): Promise<Message | null> {
     uploadingFile.value = true;
     const formData = new FormData();
     formData.append('file', file);
     formData.append('receiver_id', String(receiverId));
+    if (replyToId) {
+      formData.append('reply_to_id', String(replyToId));
+    }
 
     try {
       const res = await fetch(`${API_URL}/upload`, {
@@ -196,6 +207,7 @@ export function useMessages() {
           fileContentType: data.file_content_type || file.type || '',
           createdAt,
         });
+        if (replyToId) msg.reply_to_id = replyToId;
         upsertOfflineFileMessage(messages, receiverId, msg);
         return msg;
       }
@@ -353,14 +365,42 @@ export function useMessages() {
     const res = await deleteMessageApi(API_URL, token, messageId);
     if (!res.ok) throw new Error('Delete failed');
     removeMessageByIdHelper(messages, convUserId, messageId);
+    if (replyingTo.value?.id === messageId) {
+      replyingTo.value = null;
+    }
     return true;
+  }
+
+  function setReplyTarget(msg: Message | null) {
+    if (!msg || !msg.id) return;
+    replyingTo.value = msg;
+  }
+
+  function clearReplyTarget() {
+    replyingTo.value = null;
+  }
+
+  async function toggleMessageReaction(
+    token: string,
+    messageId: number,
+    emoji: string
+  ): Promise<void> {
+    const res = await toggleReactionApi(API_URL, token, messageId, emoji);
+    if (!res.ok) {
+      if (res.status === 401) {
+        handleUnauthorized();
+      }
+      throw new Error('Failed to toggle reaction');
+    }
+    const data = await res.json();
+    updateMessageReactions(messages, messageId, data.reactions || []);
   }
 
   function openMessageContextMenu(event: MouseEvent, msg: Message, myUserId: number | null) {
     const targetRect = (event.currentTarget as HTMLElement)?.getBoundingClientRect();
     const padding = 12;
-    const menuWidth = 160;
-    const menuHeight = Number(msg.sender_id) === Number(myUserId) ? 104 : 56;
+    const menuWidth = 216;
+    const menuHeight = Number(msg.sender_id) === Number(myUserId) ? 260 : 210;
 
     let x = targetRect ? targetRect.left : event.clientX || 0;
     let y = targetRect ? targetRect.bottom : event.clientY || 0;
@@ -461,6 +501,7 @@ export function useMessages() {
     });
     closeMessageContextMenu();
     cleanupVoiceRecorder();
+    replyingTo.value = null;
     messageText.value = '';
     loadingMessages.value = false;
     loadingOlderMessages.value = false;
@@ -475,6 +516,7 @@ export function useMessages() {
     messages,
     loadingMessages,
     loadingOlderMessages,
+    replyingTo,
     hasMoreMessages,
     messageText,
     uploadingFile,
@@ -494,6 +536,9 @@ export function useMessages() {
     stopVoiceRecordingAndSend,
     cleanupVoiceRecorder,
     deleteMessageById,
+    setReplyTarget,
+    clearReplyTarget,
+    toggleMessageReaction,
     openMessageContextMenu,
     closeMessageContextMenu,
     handlePullStart,

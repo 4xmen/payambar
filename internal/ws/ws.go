@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4xmen/payambar/internal/models"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
@@ -45,6 +46,7 @@ type Client struct {
 type InboundEvent struct {
 	Type           string                 `json:"type"`
 	MessageID      int                    `json:"message_id,omitempty"`
+	ReplyToID      int                    `json:"reply_to_id,omitempty"`
 	ReceiverID     int                    `json:"receiver_id,omitempty"`
 	ClientMsgID    string                 `json:"client_message_id,omitempty"`
 	Content        string                 `json:"content,omitempty"`
@@ -79,6 +81,11 @@ func parseInboundEvent(v interface{}) *InboundEvent {
 			ev.ReceiverID = int(rid)
 		} else if rid, ok := e["receiver_id"].(int); ok {
 			ev.ReceiverID = rid
+		}
+		if replyID, ok := e["reply_to_id"].(float64); ok {
+			ev.ReplyToID = int(replyID)
+		} else if replyID, ok := e["reply_to_id"].(int); ok {
+			ev.ReplyToID = replyID
 		}
 		if cmsg, ok := e["client_message_id"].(string); ok {
 			ev.ClientMsgID = cmsg
@@ -122,28 +129,30 @@ func parseInboundEvent(v interface{}) *InboundEvent {
 }
 
 type MessageEvent struct {
-	Type           string                 `json:"type"` // "message", "status_update"
-	MessageID      int                    `json:"message_id,omitempty"`
-	ClientMsgID    string                 `json:"client_message_id,omitempty"`
-	SenderID       int                    `json:"sender_id,omitempty"`
-	ReceiverID     int                    `json:"receiver_id,omitempty"`
-	Content        string                 `json:"content,omitempty"`
-	Encrypted      bool                   `json:"encrypted,omitempty"`
-	E2EEVersion    int                    `json:"e2ee_v,omitempty"`
-	Algorithm      string                 `json:"alg,omitempty"`
-	SenderDeviceID string                 `json:"sender_device_id,omitempty"`
-	KeyID          string                 `json:"key_id,omitempty"`
-	IV             string                 `json:"iv,omitempty"`
-	Ciphertext     string                 `json:"ciphertext,omitempty"`
-	AAD            string                 `json:"aad,omitempty"`
-	Status         string                 `json:"status,omitempty"`
-	CreatedAt      time.Time              `json:"created_at,omitempty"`
-	DeliveredAt    *time.Time             `json:"delivered_at,omitempty"`
-	ReadAt         *time.Time             `json:"read_at,omitempty"`
-	FileName       string                 `json:"file_name,omitempty"`
-	FileURL        string                 `json:"file_url,omitempty"`
-	FileType       string                 `json:"file_content_type,omitempty"`
-	Payload        map[string]interface{} `json:"payload,omitempty"`
+	Type           string                   `json:"type"` // "message", "status_update", "reaction_update"
+	MessageID      int                      `json:"message_id,omitempty"`
+	ReplyToID      int                      `json:"reply_to_id,omitempty"`
+	ClientMsgID    string                   `json:"client_message_id,omitempty"`
+	SenderID       int                      `json:"sender_id,omitempty"`
+	ReceiverID     int                      `json:"receiver_id,omitempty"`
+	Content        string                   `json:"content,omitempty"`
+	Encrypted      bool                     `json:"encrypted,omitempty"`
+	E2EEVersion    int                      `json:"e2ee_v,omitempty"`
+	Algorithm      string                   `json:"alg,omitempty"`
+	SenderDeviceID string                   `json:"sender_device_id,omitempty"`
+	KeyID          string                   `json:"key_id,omitempty"`
+	IV             string                   `json:"iv,omitempty"`
+	Ciphertext     string                   `json:"ciphertext,omitempty"`
+	AAD            string                   `json:"aad,omitempty"`
+	Status         string                   `json:"status,omitempty"`
+	CreatedAt      time.Time                `json:"created_at,omitempty"`
+	DeliveredAt    *time.Time               `json:"delivered_at,omitempty"`
+	ReadAt         *time.Time               `json:"read_at,omitempty"`
+	FileName       string                   `json:"file_name,omitempty"`
+	FileURL        string                   `json:"file_url,omitempty"`
+	FileType       string                   `json:"file_content_type,omitempty"`
+	Reactions      []models.MessageReaction `json:"reactions,omitempty"`
+	Payload        map[string]interface{}   `json:"payload,omitempty"`
 }
 
 var upgrader = websocket.Upgrader{
@@ -193,10 +202,11 @@ func (h *Hub) IsUserOnline(userID int) bool {
 }
 
 // BroadcastMessage allows handlers to broadcast a message event to connected clients
-func (h *Hub) BroadcastMessage(messageID, senderID, receiverID int, content, status, fileName, fileURL, fileType string) {
+func (h *Hub) BroadcastMessage(messageID, senderID, receiverID, replyToID int, content, status, fileName, fileURL, fileType string) {
 	msg := &MessageEvent{
 		Type:       "message",
 		MessageID:  messageID,
+		ReplyToID:  replyToID,
 		SenderID:   senderID,
 		ReceiverID: receiverID,
 		Content:    content,
@@ -217,6 +227,17 @@ func (h *Hub) BroadcastStatusUpdate(messageID, senderID, receiverID int, status 
 		Status:     status,
 		SenderID:   senderID,
 		ReceiverID: receiverID,
+	})
+}
+
+// BroadcastReactionUpdate notifies both participants of a message's updated reactions.
+func (h *Hub) BroadcastReactionUpdate(messageID, senderID, receiverID int, reactions []models.MessageReaction) {
+	h.enqueueBroadcast(&MessageEvent{
+		Type:       "reaction_update",
+		MessageID:  messageID,
+		SenderID:   senderID,
+		ReceiverID: receiverID,
+		Reactions:  reactions,
 	})
 }
 
@@ -360,8 +381,8 @@ func (h *Hub) broadcast_message(message interface{}) {
 					pn.SendNewMessageNotification(rID, senderUsername)
 				}(receiverID, senderID)
 			}
-		} else if msg.Type == "status_update" {
-			// Broadcast status updates to both sender and receiver when available
+		} else if msg.Type == "status_update" || msg.Type == "reaction_update" {
+			// Broadcast status/reaction updates to both sender and receiver when available
 			h.mu.RLock()
 			if client, ok := h.clients[msg.SenderID]; ok {
 				select {
@@ -543,11 +564,34 @@ func (c *Client) handleMessageEvent(rawEvent interface{}) {
 		}
 	}
 
+	// Replies may only reference a message in the same direct conversation.
+	replyToID := 0
+	if event.ReplyToID > 0 {
+		var replyExists bool
+		err := c.hub.db.QueryRow(`
+			SELECT EXISTS(
+				SELECT 1 FROM messages
+				WHERE id = ? AND (
+					(sender_id = ? AND receiver_id = ?) OR
+					(sender_id = ? AND receiver_id = ?)
+				)
+			)
+		`, event.ReplyToID, c.userID, event.ReceiverID, event.ReceiverID, c.userID).Scan(&replyExists)
+		if err == nil && replyExists {
+			replyToID = event.ReplyToID
+		}
+	}
+
+	var replyToArg interface{}
+	if replyToID > 0 {
+		replyToArg = replyToID
+	}
+
 	// Save message to database
 	result, err := c.hub.db.Exec(`
-		INSERT INTO messages (sender_id, receiver_id, content, encrypted, e2ee_v, alg, sender_device_id, key_id, iv, ciphertext, aad, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', CURRENT_TIMESTAMP)
-	`, c.userID, event.ReceiverID, content, encrypted, e2eeVersion, algorithm, senderDeviceID, keyID, iv, ciphertext, aad)
+		INSERT INTO messages (sender_id, receiver_id, content, encrypted, e2ee_v, alg, sender_device_id, key_id, iv, ciphertext, aad, status, created_at, reply_to_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', CURRENT_TIMESTAMP, ?)
+	`, c.userID, event.ReceiverID, content, encrypted, e2eeVersion, algorithm, senderDeviceID, keyID, iv, ciphertext, aad, replyToArg)
 
 	if err != nil {
 		log.Printf("Failed to save message: %v", err)
@@ -560,6 +604,7 @@ func (c *Client) handleMessageEvent(rawEvent interface{}) {
 	msg := &MessageEvent{
 		Type:           "message",
 		MessageID:      int(msgID),
+		ReplyToID:      replyToID,
 		SenderID:       c.userID,
 		ReceiverID:     event.ReceiverID,
 		ClientMsgID:    clientMsgID,

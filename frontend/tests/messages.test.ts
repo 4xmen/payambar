@@ -166,4 +166,82 @@ describe('PayambarMessages', () => {
       expect(messages[2][0].id).toBe(2);
     });
   });
+
+  describe('replies and reactions helpers', () => {
+    it('includes reply_to_id in optimistic messages and ws payloads when provided', () => {
+      const msg = PayambarMessages.buildOptimisticTextMessage({
+        userId: 1,
+        receiverId: 2,
+        content: 'reply',
+        clientMessageId: 'c-2',
+        replyToId: 9,
+        createdAt: '2026-02-23T10:00:00Z',
+      });
+      expect(msg.reply_to_id).toBe(9);
+
+      const payload = PayambarMessages.buildWsTextPayload({
+        receiverId: 2,
+        content: 'reply',
+        clientMessageId: 'c-2',
+        replyToId: 9,
+      });
+      expect(payload.reply_to_id).toBe(9);
+      expect(payload.content).toBe('reply');
+    });
+
+    it('omits reply_to_id when there is no reply target', () => {
+      const msg = PayambarMessages.buildOptimisticTextMessage({
+        userId: 1,
+        receiverId: 2,
+        content: 'plain',
+        clientMessageId: 'c-3',
+      });
+      expect('reply_to_id' in msg).toBe(false);
+    });
+
+    it('updates reactions on a message across conversations', () => {
+      const messages: Record<number, any[]> = {
+        2: [
+          { id: 1, sender_id: 1, receiver_id: 2, content: 'a', status: 'sent', created_at: '' },
+          { id: 7, sender_id: 1, receiver_id: 2, content: 'b', status: 'sent', created_at: '' },
+        ],
+      };
+      const updated = PayambarMessages.updateMessageReactions(messages, 7, [
+        { emoji: '👍', count: 2, reacted_by_me: true },
+      ]);
+      expect(updated).toBe(true);
+      expect(messages[2][1].reactions).toEqual([
+        { emoji: '👍', count: 2, reacted_by_me: true },
+      ]);
+      expect(PayambarMessages.updateMessageReactions(messages, 999, [])).toBe(false);
+    });
+
+    it('clears local reply references when a target message is removed', () => {
+      const messages: Record<number, any[]> = {
+        2: [
+          { id: 1, sender_id: 1, receiver_id: 2, content: 'original', status: 'sent', created_at: '' },
+          { id: 2, sender_id: 2, receiver_id: 1, content: 'reply', status: 'sent', created_at: '', reply_to_id: 1 },
+        ],
+      };
+      PayambarMessages.clearMessageReplyReferences(messages, 1);
+      expect(messages[2][1].reply_to_id).toBeNull();
+    });
+
+    it('preserves reply_to_id and reactions in incoming message records', () => {
+      const msg = PayambarMessages.buildMessageRecord(
+        {
+          message_id: 5,
+          sender_id: 2,
+          receiver_id: 1,
+          status: 'delivered',
+          created_at: '2026-01-01',
+          reply_to_id: 3,
+          reactions: [{ emoji: '❤️', count: 1, reacted_by_me: true }],
+        },
+        'hi'
+      );
+      expect(msg.reply_to_id).toBe(3);
+      expect(msg.reactions).toEqual([{ emoji: '❤️', count: 1, reacted_by_me: true }]);
+    });
+  });
 });

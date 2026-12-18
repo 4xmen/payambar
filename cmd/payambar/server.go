@@ -160,6 +160,7 @@ func RunServer(cfg *config.Config) error {
 		protected.PUT("/messages/:id/read", msgHandler.MarkAsRead)
 		protected.PUT("/users/:id/read", msgHandler.MarkConversationAsRead)
 		protected.DELETE("/messages/:id", msgHandler.DeleteMessage)
+		protected.POST("/messages/:id/reactions", msgHandler.ToggleReaction)
 		protected.POST("/upload", msgHandler.UploadFile)
 
 		// Profile

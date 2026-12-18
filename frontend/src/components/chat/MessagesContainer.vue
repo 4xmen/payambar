@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import type { Message, PullToRefreshState } from '../../types';
 import MessageItem from './MessageItem.vue';
 import { dayKey, formatDayLabel } from '../../services/funcs';
@@ -23,9 +23,31 @@ const emit = defineEmits<{
   (e: 'pull-move', event: TouchEvent | MouseEvent): void;
   (e: 'pull-end'): void;
   (e: 'preview-image', url: string): void;
+  (e: 'toggle-reaction', msg: Message, emoji: string): void;
 }>();
 
 const containerRef = ref<HTMLDivElement | null>(null);
+let flashTimer: ReturnType<typeof setTimeout> | null = null;
+
+function onJumpMessage(messageId: number) {
+  const container = containerRef.value;
+  if (!container) return;
+  const target = container.querySelector<HTMLElement>(
+    `[data-message-id="${messageId}"]`
+  );
+  if (!target) return;
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  target.classList.add('message-flash');
+  if (flashTimer) clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    target.classList.remove('message-flash');
+    flashTimer = null;
+  }, 1400);
+}
+
+onBeforeUnmount(() => {
+  if (flashTimer) clearTimeout(flashTimer);
+});
 
 const knownMessageIds = ref<Set<string | number>>(new Set());
 const liveMessageIds = ref<Set<string | number>>(new Set());
@@ -186,6 +208,8 @@ defineExpose({
         :grouped-with-next="index + 1 < messages.length && !showDaySeparator(index + 1) && sameGroup(msg, messages[index + 1])"
         @open-menu="(ev, m) => emit('open-message-menu', ev, m)"
         @preview-image="(url) => emit('preview-image', url)"
+        @toggle-reaction="(m, emoji) => emit('toggle-reaction', m, emoji)"
+        @jump-message="onJumpMessage"
       />
       </template>
     </div>

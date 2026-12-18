@@ -1,4 +1,4 @@
-import type { Message } from '../types';
+import type { Message, MessageReaction } from '../types';
 import { authHeaders } from './api';
 
 export const DEFAULT_PAGE_SIZE = 50;
@@ -36,6 +36,24 @@ export async function deleteMessage(
   });
 }
 
+export async function toggleReaction(
+  apiUrl: string,
+  token: string,
+  messageId: number,
+  emoji: string,
+  fetchFn?: typeof fetch
+): Promise<Response> {
+  const doFetch = fetchFn || fetch;
+  return doFetch(`${apiUrl}/messages/${messageId}/reactions`, {
+    method: 'POST',
+    headers: {
+      ...authHeaders(token),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ emoji }),
+  });
+}
+
 export function conversationPeerId(
   senderId: number | string,
   receiverId: number | string,
@@ -53,12 +71,14 @@ export function buildOptimisticTextMessage({
   receiverId,
   content,
   clientMessageId,
+  replyToId,
   createdAt,
 }: {
   userId: number;
   receiverId: number;
   content: string;
   clientMessageId: string;
+  replyToId?: number | null;
   createdAt?: string;
 }): Message {
   return {
@@ -69,6 +89,7 @@ export function buildOptimisticTextMessage({
     content,
     status: 'sent',
     created_at: createdAt || new Date().toISOString(),
+    ...(replyToId ? { reply_to_id: replyToId } : {}),
   };
 }
 
@@ -76,11 +97,13 @@ export function buildWsTextPayload({
   receiverId,
   content,
   clientMessageId,
+  replyToId,
   encryptedPayload,
 }: {
   receiverId: number;
   content: string;
   clientMessageId: string;
+  replyToId?: number | null;
   encryptedPayload?: Record<string, unknown> | null;
 }): Record<string, unknown> {
   const payload: Record<string, unknown> = {
@@ -89,6 +112,9 @@ export function buildWsTextPayload({
     content: encryptedPayload ? '' : content,
     client_message_id: clientMessageId,
   };
+  if (replyToId) {
+    payload.reply_to_id = replyToId;
+  }
   if (encryptedPayload) {
     Object.assign(payload, encryptedPayload);
   }
@@ -96,7 +122,7 @@ export function buildWsTextPayload({
 }
 
 export function buildMessageRecord(data: any, content: string): Message {
-  return {
+  const msg: Message = {
     id: data.message_id,
     sender_id: data.sender_id,
     receiver_id: data.receiver_id,
@@ -116,6 +142,13 @@ export function buildMessageRecord(data: any, content: string): Message {
     ciphertext: data.ciphertext,
     aad: data.aad,
   };
+  if (data.reply_to_id) {
+    msg.reply_to_id = Number(data.reply_to_id);
+  }
+  if (Array.isArray(data.reactions)) {
+    msg.reactions = data.reactions;
+  }
+  return msg;
 }
 
 export function mergeFileFields(existing: Message, data: any): Message {
@@ -125,6 +158,8 @@ export function mergeFileFields(existing: Message, data: any): Message {
     file_name: data.file_name || existing.file_name,
     file_url: data.file_url || existing.file_url,
     file_content_type: data.file_content_type || existing.file_content_type,
+    reply_to_id: data.reply_to_id ? Number(data.reply_to_id) : undefined,
+    reactions: Array.isArray(data.reactions) ? data.reactions : existing.reactions,
   };
 }
 
@@ -154,6 +189,8 @@ export function applyIncomingMessage(
         file_name: data.file_name || list[idx].file_name,
         file_url: data.file_url || list[idx].file_url,
         file_content_type: data.file_content_type || list[idx].file_content_type,
+        reply_to_id: data.reply_to_id ? Number(data.reply_to_id) : undefined,
+        reactions: Array.isArray(data.reactions) ? data.reactions : list[idx].reactions,
       };
     } else if (existingByID >= 0) {
       list[existingByID] = mergeFileFields(list[existingByID], data);
@@ -193,6 +230,33 @@ export function removeMessageById(
   if (idx === -1) return false;
   convMessages.splice(idx, 1);
   return true;
+}
+
+export function updateMessageReactions(
+  messagesByUser: Record<number, Message[]>,
+  messageId: number,
+  reactions: MessageReaction[]
+): boolean {
+  for (const list of Object.values(messagesByUser)) {
+    const msg = list.find((m) => Number(m.id) === Number(messageId));
+    if (!msg) continue;
+    msg.reactions = (reactions || []).map((r) => ({ ...r }));
+    return true;
+  }
+  return false;
+}
+
+export function clearMessageReplyReferences(
+  messagesByUser: Record<number, Message[]>,
+  messageId: number
+): void {
+  for (const list of Object.values(messagesByUser)) {
+    for (const msg of list) {
+      if (Number(msg.reply_to_id) === Number(messageId)) {
+        msg.reply_to_id = null;
+      }
+    }
+  }
 }
 
 export function upsertOfflineFileMessage(

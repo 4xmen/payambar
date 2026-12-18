@@ -43,12 +43,17 @@ type OnlineChecker interface {
 
 // MessageBroadcaster interface for broadcasting messages via WebSocket
 type MessageBroadcaster interface {
-	BroadcastMessage(messageID, senderID, receiverID int, content, status, fileName, fileURL, fileType string)
+	BroadcastMessage(messageID, senderID, receiverID, replyToID int, content, status, fileName, fileURL, fileType string)
 }
 
 // StatusBroadcaster broadcasts message status changes via WebSocket
 type StatusBroadcaster interface {
 	BroadcastStatusUpdate(messageID, senderID, receiverID int, status string)
+}
+
+// ReactionBroadcaster broadcasts message reaction changes via WebSocket
+type ReactionBroadcaster interface {
+	BroadcastReactionUpdate(messageID, senderID, receiverID int, reactions []models.MessageReaction)
 }
 
 // PushNotifier sends push notifications to offline users
@@ -62,6 +67,7 @@ type MessageHandler struct {
 	onlineChecker  OnlineChecker
 	broadcaster    MessageBroadcaster
 	statusBC       StatusBroadcaster
+	reactionBC     ReactionBroadcaster
 	pushNotifier   PushNotifier
 	uploadDir      string
 	maxUploadSize  int64
@@ -112,6 +118,10 @@ func NewMessageHandler(db *sql.DB, onlineChecker OnlineChecker, uploadDir string
 	if b, ok := onlineChecker.(StatusBroadcaster); ok {
 		statusBC = b
 	}
+	var reactionBC ReactionBroadcaster
+	if b, ok := onlineChecker.(ReactionBroadcaster); ok {
+		reactionBC = b
+	}
 	var vapidKey string
 	if pushNotifier != nil {
 		vapidKey = pushNotifier.VAPIDPublicKey()
@@ -121,6 +131,7 @@ func NewMessageHandler(db *sql.DB, onlineChecker OnlineChecker, uploadDir string
 		onlineChecker:  onlineChecker,
 		broadcaster:    broadcaster,
 		statusBC:       statusBC,
+		reactionBC:     reactionBC,
 		pushNotifier:   pushNotifier,
 		uploadDir:      uploadDir,
 		maxUploadSize:  maxUploadSize,
@@ -230,7 +241,7 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 	// Get messages between the two users with file attachments in single query (fixes N+1)
 	rows, err := h.db.QueryContext(ctx, `
 		SELECT m.id, m.sender_id, m.receiver_id, m.content, m.encrypted, m.e2ee_v, m.alg, m.sender_device_id, m.key_id, m.iv, m.ciphertext, m.aad,
-		       m.status, m.created_at, m.delivered_at, m.read_at, f.file_name, f.file_path, f.content_type
+		       m.status, m.created_at, m.delivered_at, m.read_at, m.reply_to_id, f.file_name, f.file_path, f.content_type
 		FROM messages m
 		LEFT JOIN files f ON f.message_id = m.id
 		WHERE (m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?)
@@ -245,15 +256,17 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 	defer rows.Close()
 
 	messages := make([]*models.Message, 0, limit)
+	messageIDs := make([]int, 0, limit)
 	for rows.Next() {
 		msg := &models.Message{}
 		var (
 			fileName, filePath, fileType                          sql.NullString
 			e2eeVersion                                           sql.NullInt64
 			encrypted                                             sql.NullInt64
+			replyToID                                             sql.NullInt64
 			algorithm, senderDeviceID, keyID, iv, ciphertext, aad sql.NullString
 		)
-		if err := rows.Scan(&msg.ID, &msg.SenderID, &msg.ReceiverID, &msg.Content, &encrypted, &e2eeVersion, &algorithm, &senderDeviceID, &keyID, &iv, &ciphertext, &aad, &msg.Status, &msg.CreatedAt, &msg.DeliveredAt, &msg.ReadAt, &fileName, &filePath, &fileType); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.SenderID, &msg.ReceiverID, &msg.Content, &encrypted, &e2eeVersion, &algorithm, &senderDeviceID, &keyID, &iv, &ciphertext, &aad, &msg.Status, &msg.CreatedAt, &msg.DeliveredAt, &msg.ReadAt, &replyToID, &fileName, &filePath, &fileType); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to scan message")})
 			return
 		}
@@ -280,6 +293,10 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 		if aad.Valid {
 			msg.AAD = &aad.String
 		}
+		if replyToID.Valid && replyToID.Int64 > 0 {
+			v := int(replyToID.Int64)
+			msg.ReplyToID = &v
+		}
 		// Set file attachment if present
 		if fileName.Valid {
 			msg.FileName = &fileName.String
@@ -290,10 +307,24 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 			}
 		}
 		messages = append(messages, msg)
+		messageIDs = append(messageIDs, msg.ID)
 	}
 	if err := rows.Err(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to read messages")})
 		return
+	}
+
+	if len(messageIDs) > 0 {
+		reactionsByMessage, err := h.loadReactionsForMessages(ctx, messageIDs, currentUserID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch messages")})
+			return
+		}
+		for _, msg := range messages {
+			if reactions, ok := reactionsByMessage[msg.ID]; ok {
+				msg.Reactions = reactions
+			}
+		}
 	}
 
 	// Reverse to get oldest first
@@ -605,6 +636,199 @@ func (h *MessageHandler) messageBelongsToReceiver(ctx context.Context, messageID
 	return exists, err
 }
 
+var allowedReactionEmojis = map[string]struct{}{
+	"👍":  {},
+	"❤️": {},
+	"❤":  {},
+	"😂":  {},
+	"😮":  {},
+	"😢":  {},
+	"🙏":  {},
+	"🔥":  {},
+}
+
+func isValidReactionEmoji(emoji string) bool {
+	_, ok := allowedReactionEmojis[emoji]
+	return ok
+}
+
+// loadReactionsForMessages returns aggregated reaction counts for the given
+// messages, with ReactedByMe resolved for currentUserID.
+func (h *MessageHandler) loadReactionsForMessages(
+	ctx context.Context,
+	messageIDs []int,
+	currentUserID int,
+) (map[int][]models.MessageReaction, error) {
+	result := make(map[int][]models.MessageReaction, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return result, nil
+	}
+
+	placeholders := make([]string, len(messageIDs))
+	args := make([]interface{}, 0, len(messageIDs)+1)
+	args = append(args, currentUserID)
+	for i, id := range messageIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+
+	rows, err := h.db.QueryContext(ctx, `
+		SELECT message_id, emoji, COUNT(*), MAX(CASE WHEN user_id = ? THEN 1 ELSE 0 END)
+		FROM message_reactions
+		WHERE message_id IN (`+strings.Join(placeholders, ",")+`)
+		GROUP BY message_id, emoji
+		ORDER BY MIN(created_at) ASC, emoji ASC
+	`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			messageID int
+			emoji     string
+			count     int
+			reacted   int
+		)
+		if err := rows.Scan(&messageID, &emoji, &count, &reacted); err != nil {
+			return nil, err
+		}
+		result[messageID] = append(result[messageID], models.MessageReaction{
+			Emoji:       emoji,
+			Count:       count,
+			ReactedByMe: reacted != 0,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// validReplyToID returns replyToID when it references a message in the same
+// direct conversation, otherwise nil.
+func (h *MessageHandler) validReplyToID(ctx context.Context, replyToID, senderID, receiverID int) *int {
+	if replyToID <= 0 {
+		return nil
+	}
+	var exists bool
+	err := h.db.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM messages
+			WHERE id = ? AND (
+				(sender_id = ? AND receiver_id = ?) OR
+				(sender_id = ? AND receiver_id = ?)
+			)
+		)
+	`, replyToID, senderID, receiverID, receiverID, senderID).Scan(&exists)
+	if err != nil || !exists {
+		return nil
+	}
+	return &replyToID
+}
+
+// ToggleReaction adds or removes the current user's emoji reaction on a message.
+func (h *MessageHandler) ToggleReaction(c *gin.Context) {
+	userID, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": __("unauthorized")})
+		return
+	}
+
+	messageID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || messageID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": __("invalid message id")})
+		return
+	}
+
+	var req struct {
+		Emoji string `json:"emoji"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": __("invalid request")})
+		return
+	}
+	emoji := strings.TrimSpace(req.Emoji)
+	if !isValidReactionEmoji(emoji) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": __("invalid reaction")})
+		return
+	}
+
+	currentUserID := userID.(int)
+	ctx := c.Request.Context()
+
+	var senderID, receiverID int
+	err = h.db.QueryRowContext(ctx, "SELECT sender_id, receiver_id FROM messages WHERE id = ?", messageID).Scan(&senderID, &receiverID)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": __("message not found")})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch message")})
+		return
+	}
+	if currentUserID != senderID && currentUserID != receiverID {
+		c.JSON(http.StatusForbidden, gin.H{"error": __("forbidden")})
+		return
+	}
+
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update reaction")})
+		return
+	}
+	defer tx.Rollback()
+
+	// Insert first; if it already exists, the toggle removes it.
+	result, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at)
+		VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+	`, messageID, currentUserID, emoji)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update reaction")})
+		return
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update reaction")})
+		return
+	}
+	if affected == 0 {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM message_reactions
+			WHERE message_id = ? AND user_id = ? AND emoji = ?
+		`, messageID, currentUserID, emoji); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update reaction")})
+			return
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update reaction")})
+		return
+	}
+
+	reactionsByMessage, err := h.loadReactionsForMessages(ctx, []int{messageID}, currentUserID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to update reaction")})
+		return
+	}
+	reactions := reactionsByMessage[messageID]
+	if reactions == nil {
+		reactions = []models.MessageReaction{}
+	}
+
+	if h.reactionBC != nil {
+		h.reactionBC.BroadcastReactionUpdate(messageID, senderID, receiverID, reactions)
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message_id": messageID,
+		"reactions":  reactions,
+	})
+}
+
 // MarkAsDelivered marks a message as delivered
 func (h *MessageHandler) MarkAsDelivered(c *gin.Context) {
 	userID, exists := c.Get("user_id")
@@ -803,6 +1027,16 @@ func (h *MessageHandler) DeleteMessage(c *gin.Context) {
 
 	if senderID != currentUserID {
 		c.JSON(http.StatusForbidden, gin.H{"error": __("can only delete own messages")})
+		return
+	}
+
+	// Remove reactions and detach replies pointing at this message.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM message_reactions WHERE message_id = ?", messageID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete message")})
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE messages SET reply_to_id = NULL WHERE reply_to_id = ?", messageID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete message")})
 		return
 	}
 
@@ -1156,6 +1390,28 @@ func (h *MessageHandler) DeleteConversation(c *gin.Context) {
 		return
 	}
 
+	// Remove reactions and detach replies before deleting this pair's messages.
+	if _, err = tx.ExecContext(ctx, `
+		UPDATE messages SET reply_to_id = NULL
+		WHERE reply_to_id IN (
+			SELECT id FROM messages
+			WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+		)
+	`, p1, p2, p2, p1); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete messages")})
+		return
+	}
+
+	if _, err = tx.ExecContext(ctx, `
+		DELETE FROM message_reactions WHERE message_id IN (
+			SELECT id FROM messages
+			WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+		)
+	`, p1, p2, p2, p1); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete messages")})
+		return
+	}
+
 	_, err = tx.ExecContext(ctx, `
 		DELETE FROM files WHERE message_id IN (
 			SELECT id FROM messages
@@ -1247,6 +1503,13 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 		return
 	}
 
+	replyToID, _ := strconv.Atoi(c.PostForm("reply_to_id"))
+	replyTo := h.validReplyToID(ctx, replyToID, senderID, receiverID)
+	var replyToArg interface{}
+	if replyTo != nil {
+		replyToArg = *replyTo
+	}
+
 	safeFilename := filepath.Base(header.Filename)
 	contentType := header.Header.Get("Content-Type")
 	fileSize := header.Size
@@ -1294,9 +1557,9 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 	// Create the message and file record atomically so a failed save never
 	// leaves an orphaned message or file row behind.
 	result, err := tx.ExecContext(ctx, `
-		INSERT INTO messages (sender_id, receiver_id, content, status, created_at)
-		VALUES (?, ?, ?, 'sent', CURRENT_TIMESTAMP)
-	`, senderID, receiverID, "📎 "+safeFilename)
+		INSERT INTO messages (sender_id, receiver_id, content, status, created_at, reply_to_id)
+		VALUES (?, ?, ?, 'sent', CURRENT_TIMESTAMP, ?)
+	`, senderID, receiverID, "📎 "+safeFilename, replyToArg)
 	if err != nil {
 		_ = os.Remove(uploadPath)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to create message")})
@@ -1323,11 +1586,16 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 	fileURL := "/api/files/" + filename
 
 	// Broadcast file message to receiver via WebSocket
+	replyID := 0
+	if replyTo != nil {
+		replyID = *replyTo
+	}
 	if h.broadcaster != nil {
 		h.broadcaster.BroadcastMessage(
 			int(messageID),
 			senderID,
 			receiverID,
+			replyID,
 			"📎 "+safeFilename,
 			"sent",
 			safeFilename,
@@ -1336,13 +1604,17 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 		)
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	response := gin.H{
 		"message_id":        messageID,
 		"file_name":         safeFilename,
 		"file_size":         fileSize,
 		"file_url":          fileURL,
 		"file_content_type": contentType,
-	})
+	}
+	if replyTo != nil {
+		response["reply_to_id"] = *replyTo
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // UpdateProfile updates the current user's profile
@@ -1500,6 +1772,28 @@ func (h *MessageHandler) DeleteAccount(c *gin.Context) {
 	}
 	if err := fileRows.Err(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to read files")})
+		return
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		DELETE FROM message_reactions
+		WHERE user_id = ? OR message_id IN (
+			SELECT id FROM messages WHERE sender_id = ? OR receiver_id = ?
+		)
+	`, currentUserID, currentUserID, currentUserID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete user data")})
+		return
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE messages SET reply_to_id = NULL
+		WHERE reply_to_id IN (
+			SELECT id FROM messages WHERE sender_id = ? OR receiver_id = ?
+		)
+	`, currentUserID, currentUserID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to delete user data")})
 		return
 	}
 

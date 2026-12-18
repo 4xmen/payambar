@@ -4097,3 +4097,202 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
         opacity: 0.55;
     }
 }
+
+/* ==========================================================================
+   REPLIES & REACTIONS
+   ========================================================================== */
+.reply-quote {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    width: 100%;
+    margin-bottom: 0.45rem;
+    padding: 0.4rem 0.6rem;
+    border: 0;
+    border-inline-start: 3px solid currentColor;
+    border-radius: var(--radius-xs);
+    font: inherit;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    text-align: start;
+    color: inherit;
+    cursor: pointer;
+    opacity: 0.92;
+}
+
+.message.sent .reply-quote {
+    background: rgba(255, 255, 255, 0.16);
+}
+
+.message.received .reply-quote {
+    background: var(--surface-muted);
+}
+
+.reply-quote:hover {
+    opacity: 1;
+}
+
+.reply-quote-label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    opacity: 0.85;
+}
+
+.reply-quote-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: pre-line;
+    word-break: break-word;
+}
+
+.message-reactions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-top: 0.25rem;
+    max-width: min(540px, 82%);
+}
+
+.reaction-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.12rem 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 0.8rem;
+    line-height: 1.3;
+    cursor: pointer;
+    box-shadow: var(--shadow-xs);
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.reaction-chip:hover {
+    background: var(--surface-muted);
+}
+
+.reaction-chip:active {
+    transform: scale(0.95);
+}
+
+.reaction-chip.active {
+    border-color: var(--primary);
+    background: var(--primary-light);
+    font-weight: 700;
+}
+
+.reaction-count {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+.reaction-picker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.15rem;
+    padding: 0.2rem 0.25rem 0.35rem;
+    margin-bottom: 0.2rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.reaction-picker-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-full);
+    background: transparent;
+    font-size: 1.05rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.12s ease, transform 0.12s ease, border-color 0.12s ease;
+}
+
+.reaction-picker-btn:hover {
+    background: var(--surface-muted);
+    transform: scale(1.15);
+}
+
+.reaction-picker-btn.active {
+    background: var(--primary-light);
+    border-color: var(--primary);
+}
+
+.reply-preview-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.5rem 0.75rem;
+    margin: 0 0.5rem 0.5rem;
+    border-inline-start: 3px solid var(--primary);
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+}
+
+.reply-preview-content {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+    flex: 1;
+}
+
+.reply-preview-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--muted);
+}
+
+.reply-preview-text {
+    font-size: 0.8125rem;
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.reply-preview-cancel {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: none;
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.reply-preview-cancel:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+}
+
+.reply-preview-cancel .icon-svg {
+    width: 1rem;
+    height: 1rem;
+}
+
+.message-flash .message-bubble {
+    animation: messageFlash 1.4s ease;
+}
+
+@keyframes messageFlash {
+    0%, 30% {
+        box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.75);
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0);
+    }
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { Message } from '../../types';
 import VoicePlayer from './VoicePlayer.vue';
 import {
@@ -7,6 +7,7 @@ import {
   isEmojiOnly,
   linkifyText,
   formatTime,
+  getReplyPreviewText,
   isAudioMessage,
   isImageMessage,
   isVideoMessage,
@@ -16,7 +17,7 @@ import {
 const imageLoaded = ref(false);
 const imageFailed = ref(false);
 
-defineProps<{
+const props = defineProps<{
   message: Message;
   index: number;
   allMessages: Message[];
@@ -29,19 +30,39 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'open-menu', event: MouseEvent, msg: Message): void;
   (e: 'preview-image', url: string): void;
+  (e: 'toggle-reaction', msg: Message, emoji: string): void;
+  (e: 'jump-message', messageId: number): void;
 }>();
+
+const replyTarget = computed<Message | undefined>(() => {
+  if (!props.message.reply_to_id) return undefined;
+  return (props.allMessages || []).find(
+    (m) => Number(m.id) === Number(props.message.reply_to_id)
+  );
+});
+
+const replyAuthor = computed(() => {
+  if (!replyTarget.value) return 'پیام';
+  return Number(replyTarget.value.sender_id) === Number(props.myUserId) ? 'شما' : 'مخاطب';
+});
+
+const replyPreview = computed(() => {
+  if (!replyTarget.value) return 'پیام در دسترس نیست';
+  return getReplyPreviewText(replyTarget.value);
+});
 </script>
 
 <template>
   <div
     class="message"
+    :data-message-id="message.id ?? undefined"
     :class="[
       Number(message.sender_id) === Number(myUserId) ? 'sent' : 'received',
       {
         'message-live-enter': isLive,
         'group-prev': groupedWithPrev,
         'group-next': groupedWithNext,
-        'emoji-only': !message.file_url && isEmojiOnly(message.content),
+        'emoji-only': !message.file_url && !message.reply_to_id && isEmojiOnly(message.content),
       },
     ]"
   >
@@ -50,6 +71,15 @@ const emit = defineEmits<{
       :class="{ 'media-bubble': message.file_url }"
       @contextmenu.prevent="emit('open-menu', $event, message)"
     >
+      <button
+        v-if="message.reply_to_id"
+        type="button"
+        class="reply-quote"
+        @click.stop="replyTarget && emit('jump-message', Number(message.reply_to_id))"
+      >
+        <span class="reply-quote-label">{{ replyAuthor }}</span>
+        <span class="reply-quote-text">{{ replyPreview }}</span>
+      </button>
       <template v-if="message.file_url">
         <!-- Image -->
         <template v-if="isImageMessage(message)">
@@ -115,6 +145,21 @@ const emit = defineEmits<{
           ><template v-else>{{ seg.text }}</template></template
         >
       </template>
+    </div>
+
+    <div v-if="message.reactions && message.reactions.length" class="message-reactions">
+      <button
+        v-for="reaction in message.reactions"
+        :key="reaction.emoji"
+        type="button"
+        class="reaction-chip"
+        :class="{ active: reaction.reacted_by_me }"
+        :aria-label="`واکنش ${reaction.emoji}`"
+        @click.stop="emit('toggle-reaction', message, reaction.emoji)"
+      >
+        <span class="reaction-emoji">{{ reaction.emoji }}</span>
+        <span v-if="reaction.count > 1" class="reaction-count">{{ reaction.count }}</span>
+      </button>
     </div>
 
     <div class="message-footer">

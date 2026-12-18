@@ -14,6 +14,7 @@ import AboutTab from '@/components/profile/tabs/AboutTab.vue';
 import AppearanceTab from '@/components/profile/tabs/AppearanceTab.vue';
 import NewChatModal from '@/components/chat/NewChatModal.vue';
 import MessageInputArea from '@/components/chat/MessageInputArea.vue';
+import MessageContextMenu from '@/components/chat/MessageContextMenu.vue';
 import ChatListPanel from '@/components/chat/ChatListPanel.vue';
 import MessagesContainer from '@/components/chat/MessagesContainer.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
@@ -517,6 +518,94 @@ describe('Component Unit Tests', () => {
       const dialog = wrapper.find('dialog#confirm-modal');
       expect(dialog.exists()).toBe(true);
       expect((dialog.element as HTMLDialogElement).open).toBe(false);
+    });
+  });
+
+  describe('Message replies and reactions', () => {
+    const baseMsg: Message = {
+      id: 2,
+      sender_id: 2,
+      receiver_id: 1,
+      content: 'پاسخ من',
+      status: 'delivered',
+      created_at: '2026-02-23T10:01:00Z',
+      reply_to_id: 1,
+      reactions: [
+        { emoji: '👍', count: 2, reacted_by_me: true },
+        { emoji: '❤️', count: 1, reacted_by_me: false },
+      ],
+    };
+    const original: Message = {
+      id: 1,
+      sender_id: 1,
+      receiver_id: 2,
+      content: 'پیام اصلی',
+      status: 'read',
+      created_at: '2026-02-23T10:00:00Z',
+    };
+
+    it('renders reply quote and reaction chips and emits events', async () => {
+      const wrapper = mount(MessageItem, {
+        props: {
+          message: baseMsg,
+          index: 1,
+          allMessages: [original, baseMsg],
+          myUserId: 1,
+        },
+      });
+
+      expect(wrapper.find('.reply-quote').exists()).toBe(true);
+      expect(wrapper.find('.reply-quote-label').text()).toBe('شما');
+      expect(wrapper.find('.reply-quote-text').text()).toBe('پیام اصلی');
+
+      await wrapper.find('.reply-quote').trigger('click');
+      expect(wrapper.emitted('jump-message')?.[0]).toEqual([1]);
+
+      const chips = wrapper.findAll('.reaction-chip');
+      expect(chips).toHaveLength(2);
+      expect(chips[0].classes()).toContain('active');
+      expect(chips[0].text()).toContain('2');
+
+      await chips[1].trigger('click');
+      expect(wrapper.emitted('toggle-reaction')?.[0]).toEqual([baseMsg, '❤️']);
+    });
+
+    it('shows reply preview in composer and emits cancel-reply', async () => {
+      const wrapper = mount(MessageInputArea, {
+        props: {
+          show: true,
+          recordingVoice: false,
+          recordingElapsedSec: 0,
+          uploadingFile: false,
+          sendingVoice: false,
+          replyingTo: original,
+        },
+      });
+
+      expect(wrapper.find('.reply-preview-bar').exists()).toBe(true);
+      expect(wrapper.find('.reply-preview-text').text()).toBe('پیام اصلی');
+      await wrapper.find('.reply-preview-cancel').trigger('click');
+      expect(wrapper.emitted('cancel-reply')).toBeTruthy();
+    });
+
+    it('offers quick reactions and reply in the message context menu', async () => {
+      const wrapper = mount(MessageContextMenu, {
+        props: {
+          show: true,
+          x: 10,
+          y: 10,
+          message: baseMsg,
+          myUserId: 1,
+        },
+      });
+
+      const picker = wrapper.findAll('.reaction-picker-btn');
+      expect(picker.length).toBeGreaterThan(0);
+      await picker[0].trigger('click');
+      expect(wrapper.emitted('react')?.[0]).toEqual([baseMsg, '👍']);
+
+      await wrapper.find('.context-menu-item.reply').trigger('click');
+      expect(wrapper.emitted('reply')?.[0]).toEqual([baseMsg]);
     });
   });
 });

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4xmen/payambar/internal/models"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	_ "github.com/mattn/go-sqlite3"
@@ -43,7 +44,16 @@ func setupTestDB(t *testing.T) *sql.DB {
 			status TEXT DEFAULT 'sent',
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			delivered_at TIMESTAMP,
-			read_at TIMESTAMP
+			read_at TIMESTAMP,
+			reply_to_id INTEGER
+		);
+
+		CREATE TABLE IF NOT EXISTS message_reactions (
+			message_id INTEGER NOT NULL,
+			user_id INTEGER NOT NULL,
+			emoji TEXT NOT NULL,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (message_id, user_id, emoji)
 		);
 	`)
 	if err != nil {
@@ -764,5 +774,91 @@ func TestPendingMessagesDeliveredOnConnect(t *testing.T) {
 	db.QueryRow("SELECT status, delivered_at FROM messages WHERE id = ?", msgID).Scan(&status, &deliveredAt)
 	if status != "delivered" || !deliveredAt.Valid {
 		t.Errorf("status=%q delivered_at=%v, want delivered with timestamp", status, deliveredAt)
+	}
+}
+
+func TestMessageReplyValidation(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+
+	hub := NewHub(db)
+	defer hub.Stop()
+	go hub.Run()
+	time.Sleep(10 * time.Millisecond)
+
+	client := &Client{userID: 1, hub: hub, send: make(chan interface{}, 256)}
+
+	result, err := db.Exec(`INSERT INTO messages (sender_id, receiver_id, content, status) VALUES (2, 1, 'from peer', 'sent')`)
+	if err != nil {
+		t.Fatalf("insert original: %v", err)
+	}
+	originalID, _ := result.LastInsertId()
+
+	client.handleMessageEvent(map[string]interface{}{
+		"type":        "message",
+		"receiver_id": float64(2),
+		"content":     "reply text",
+		"reply_to_id": float64(originalID),
+	})
+
+	var storedReply sql.NullInt64
+	if err := db.QueryRow("SELECT reply_to_id FROM messages WHERE content = 'reply text'").Scan(&storedReply); err != nil {
+		t.Fatalf("query reply: %v", err)
+	}
+	if !storedReply.Valid || storedReply.Int64 != originalID {
+		t.Fatalf("reply_to_id = %v, want %d", storedReply, originalID)
+	}
+
+	// A message from an unrelated conversation must not be accepted as a reply target.
+	db.Exec("INSERT INTO users (id, username, password_hash) VALUES (3, 'user3', 'hash3')")
+	otherResult, _ := db.Exec(`INSERT INTO messages (sender_id, receiver_id, content, status) VALUES (3, 1, 'other chat', 'sent')`)
+	otherID, _ := otherResult.LastInsertId()
+
+	client.handleMessageEvent(map[string]interface{}{
+		"type":        "message",
+		"receiver_id": float64(2),
+		"content":     "invalid reply",
+		"reply_to_id": float64(otherID),
+	})
+
+	if err := db.QueryRow("SELECT reply_to_id FROM messages WHERE content = 'invalid reply'").Scan(&storedReply); err != nil {
+		t.Fatalf("query invalid reply: %v", err)
+	}
+	if storedReply.Valid {
+		t.Fatalf("cross-conversation reply_to_id = %d, want NULL", storedReply.Int64)
+	}
+}
+
+func TestReactionUpdateBroadcast(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+
+	hub := NewHub(db)
+	defer hub.Stop()
+	go hub.Run()
+	time.Sleep(10 * time.Millisecond)
+
+	client1 := &Client{userID: 1, hub: hub, send: make(chan interface{}, 256)}
+	client2 := &Client{userID: 2, hub: hub, send: make(chan interface{}, 256)}
+	hub.register <- client1
+	hub.register <- client2
+	time.Sleep(10 * time.Millisecond)
+
+	hub.BroadcastReactionUpdate(7, 1, 2, []models.MessageReaction{{Emoji: "👍", Count: 1, ReactedByMe: true}})
+	time.Sleep(30 * time.Millisecond)
+
+	for _, client := range []*Client{client1, client2} {
+		select {
+		case raw := <-client.send:
+			event, ok := raw.(*MessageEvent)
+			if !ok {
+				t.Fatalf("unexpected event type %T", raw)
+			}
+			if event.Type != "reaction_update" || event.MessageID != 7 || len(event.Reactions) != 1 || event.Reactions[0].Emoji != "👍" {
+				t.Fatalf("unexpected reaction event: %+v", event)
+			}
+		default:
+			t.Fatalf("user %d did not receive reaction update", client.userID)
+		}
 	}
 }

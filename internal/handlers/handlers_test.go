@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/4xmen/payambar/internal/auth"
+	"github.com/4xmen/payambar/internal/models"
 	"github.com/disintegration/imaging"
 	"github.com/gin-gonic/gin"
 	_ "github.com/mattn/go-sqlite3"
@@ -81,8 +82,19 @@ func TestMain(m *testing.M) {
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			delivered_at TIMESTAMP,
 			read_at TIMESTAMP,
+			reply_to_id INTEGER,
 			FOREIGN KEY (sender_id) REFERENCES users(id),
 			FOREIGN KEY (receiver_id) REFERENCES users(id)
+		);
+
+		CREATE TABLE IF NOT EXISTS message_reactions (
+			message_id INTEGER NOT NULL,
+			user_id INTEGER NOT NULL,
+			emoji TEXT NOT NULL,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (message_id, user_id, emoji),
+			FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+			FOREIGN KEY (user_id) REFERENCES users(id)
 		);
 
 		CREATE TABLE IF NOT EXISTS files (
@@ -176,6 +188,8 @@ func setupTestRouter() *gin.Engine {
 		protected.PUT("/messages/:id/delivered", msgHandler.MarkAsDelivered)
 		protected.PUT("/messages/:id/read", msgHandler.MarkAsRead)
 		protected.PUT("/users/:id/read", msgHandler.MarkConversationAsRead)
+		protected.DELETE("/messages/:id", msgHandler.DeleteMessage)
+		protected.POST("/messages/:id/reactions", msgHandler.ToggleReaction)
 		protected.POST("/upload", msgHandler.UploadFile)
 		protected.POST("/profile/avatar", msgHandler.UploadAvatar)
 		protected.DELETE("/profile", msgHandler.DeleteAccount)
@@ -191,6 +205,7 @@ func setupTestRouter() *gin.Engine {
 
 func clearTestData() {
 	testDB.Exec("DELETE FROM push_subscriptions")
+	testDB.Exec("DELETE FROM message_reactions")
 	testDB.Exec("DELETE FROM files")
 	testDB.Exec("DELETE FROM messages")
 	testDB.Exec("DELETE FROM conversation_participants")
@@ -1364,6 +1379,153 @@ func TestUploadAvatar(t *testing.T) {
 
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("UploadAvatar non-image status = %d, want 400", w.Code)
+		}
+	})
+}
+
+func TestMessageRepliesAndReactions(t *testing.T) {
+	clearTestData()
+
+	user1ID, _ := testAuthSvc.Register("reactuser1", "password123")
+	user2ID, _ := testAuthSvc.Register("reactuser2", "password123")
+	user3ID, _ := testAuthSvc.Register("reactuser3", "password123")
+	token1, _ := testAuthSvc.GenerateToken(user1ID, "reactuser1")
+	token2, _ := testAuthSvc.GenerateToken(user2ID, "reactuser2")
+	token3, _ := testAuthSvc.GenerateToken(user3ID, "reactuser3")
+	insertDirectConversation(t, user1ID, user2ID)
+
+	firstResult, err := testDB.Exec(`
+		INSERT INTO messages (sender_id, receiver_id, content, status)
+		VALUES (?, ?, 'original', 'sent')
+	`, user1ID, user2ID)
+	if err != nil {
+		t.Fatalf("insert first message: %v", err)
+	}
+	firstID, _ := firstResult.LastInsertId()
+
+	replyResult, err := testDB.Exec(`
+		INSERT INTO messages (sender_id, receiver_id, content, status, reply_to_id)
+		VALUES (?, ?, 'reply', 'sent', ?)
+	`, user2ID, user1ID, firstID)
+	if err != nil {
+		t.Fatalf("insert reply message: %v", err)
+	}
+	replyID, _ := replyResult.LastInsertId()
+
+	doJSON := func(method, path, token string, body interface{}) *httptest.ResponseRecorder {
+		var reader *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			reader = bytes.NewReader(b)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		testRouter.ServeHTTP(w, req)
+		return w
+	}
+
+	t.Run("get messages includes reply_to_id", func(t *testing.T) {
+		w := doJSON("GET", "/api/messages?user_id="+strconv.Itoa(user2ID), token1, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetConversation status = %d, want 200", w.Code)
+		}
+		var resp struct {
+			Messages []struct {
+				ID        int  `json:"id"`
+				ReplyToID *int `json:"reply_to_id"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		found := false
+		for _, m := range resp.Messages {
+			if int64(m.ID) == replyID {
+				found = true
+				if m.ReplyToID == nil || int64(*m.ReplyToID) != firstID {
+					t.Fatalf("reply_to_id = %v, want %d", m.ReplyToID, firstID)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("reply message missing from response")
+		}
+	})
+
+	t.Run("toggle reaction adds and removes", func(t *testing.T) {
+		path := "/api/messages/" + strconv.FormatInt(firstID, 10) + "/reactions"
+		w := doJSON("POST", path, token2, map[string]string{"emoji": "👍"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("add reaction status = %d, body=%s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Reactions []models.MessageReaction `json:"reactions"`
+		}
+		json.Unmarshal(w.Body.Bytes(), &resp)
+		if len(resp.Reactions) != 1 || resp.Reactions[0].Emoji != "👍" || resp.Reactions[0].Count != 1 || !resp.Reactions[0].ReactedByMe {
+			t.Fatalf("unexpected reactions after add: %+v", resp.Reactions)
+		}
+
+		// Another user adds the same emoji -> count becomes 2.
+		w = doJSON("POST", path, token1, map[string]string{"emoji": "👍"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("second add status = %d", w.Code)
+		}
+		json.Unmarshal(w.Body.Bytes(), &resp)
+		if len(resp.Reactions) != 1 || resp.Reactions[0].Count != 2 || !resp.Reactions[0].ReactedByMe {
+			t.Fatalf("unexpected reactions after second add: %+v", resp.Reactions)
+		}
+
+		// Toggling again removes the reaction for this user.
+		w = doJSON("POST", path, token2, map[string]string{"emoji": "👍"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("toggle off status = %d", w.Code)
+		}
+		json.Unmarshal(w.Body.Bytes(), &resp)
+		if len(resp.Reactions) != 1 || resp.Reactions[0].Count != 1 || resp.Reactions[0].ReactedByMe {
+			t.Fatalf("unexpected reactions after toggle off: %+v", resp.Reactions)
+		}
+	})
+
+	t.Run("reaction endpoint validates input and membership", func(t *testing.T) {
+		path := "/api/messages/" + strconv.FormatInt(firstID, 10) + "/reactions"
+		if w := doJSON("POST", path, token1, map[string]string{"emoji": "not-an-emoji"}); w.Code != http.StatusBadRequest {
+			t.Errorf("invalid emoji status = %d, want 400", w.Code)
+		}
+		if w := doJSON("POST", path, token3, map[string]string{"emoji": "👍"}); w.Code != http.StatusForbidden {
+			t.Errorf("non-participant status = %d, want 403", w.Code)
+		}
+		if w := doJSON("POST", "/api/messages/999999/reactions", token1, map[string]string{"emoji": "👍"}); w.Code != http.StatusNotFound {
+			t.Errorf("missing message status = %d, want 404", w.Code)
+		}
+	})
+
+	t.Run("deleting message clears replies and reactions", func(t *testing.T) {
+		path := "/api/messages/" + strconv.FormatInt(firstID, 10) + "/reactions"
+		doJSON("POST", path, token1, map[string]string{"emoji": "❤️"})
+
+		w := doJSON("DELETE", "/api/messages/"+strconv.FormatInt(firstID, 10), token1, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("delete message status = %d, body=%s", w.Code, w.Body.String())
+		}
+
+		var replyTo sql.NullInt64
+		if err := testDB.QueryRow("SELECT reply_to_id FROM messages WHERE id = ?", replyID).Scan(&replyTo); err != nil {
+			t.Fatalf("query reply: %v", err)
+		}
+		if replyTo.Valid {
+			t.Errorf("reply_to_id = %v, want NULL", replyTo.Int64)
+		}
+		var reactionCount int
+		if err := testDB.QueryRow("SELECT COUNT(*) FROM message_reactions WHERE message_id = ?", firstID).Scan(&reactionCount); err != nil {
+			t.Fatalf("count reactions: %v", err)
+		}
+		if reactionCount != 0 {
+			t.Errorf("remaining reactions = %d, want 0", reactionCount)
 		}
 	})
 }

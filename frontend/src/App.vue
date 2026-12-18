@@ -80,6 +80,7 @@ const {
   messages,
   loadingMessages,
   loadingOlderMessages,
+  replyingTo,
   messageText,
   recordingVoice,
   recordingElapsedSec,
@@ -133,6 +134,7 @@ async function fetchAppVersion() {
 
 // Conversation Selection and Message Loading
 async function onSelectConversation(conv: Conversation) {
+  msgs.clearReplyTarget();
   convs.selectConversation(conv);
   pushHistory('chat', String(conv.user_id));
   const loaded = await msgs.loadConversationMessages(
@@ -173,16 +175,19 @@ async function onSendMessage() {
 
   const receiverId = Number(currentConversationId.value);
   const clientMessageId = `client-${Date.now()}`;
+  const replyToId = msgs.replyingTo.value?.id || undefined;
 
   const optimistic = msgs.sendTextMessageOptimistic({
     myUserId: userId.value,
     receiverId,
     content,
     clientMessageId,
+    replyToId,
   });
 
   convs.updateConversationLastMessage(receiverId, optimistic.created_at, messages);
   messageText.value = '';
+  msgs.clearReplyTarget();
   chatListOpen.value = false;
 
   let encryptedPayload: any = null;
@@ -202,6 +207,7 @@ async function onSendMessage() {
     receiver_id: receiverId,
     content: encryptedPayload ? '' : content,
     client_message_id: clientMessageId,
+    ...(replyToId ? { reply_to_id: replyToId } : {}),
     ...(encryptedPayload || {}),
   };
 
@@ -216,13 +222,18 @@ async function onSendMessage() {
 async function onSelectFile(file: File) {
   if (!currentConversationId.value || !token.value || !userId.value) return;
   const receiverId = Number(currentConversationId.value);
+  const replyToId = msgs.replyingTo.value?.id || undefined;
   const msg = await msgs.uploadFileMessage({
     token: token.value,
     receiverId,
     myUserId: userId.value,
     file,
     isWsOpen: wsConnected.value,
+    replyToId,
   });
+  if (replyToId && (msg || wsConnected.value)) {
+    msgs.clearReplyTarget();
+  }
   if (msg) {
     convs.updateConversationLastMessage(receiverId, msg.created_at, messages);
     nextTick(() => chatPanelRef.value?.scrollToBottom());
@@ -405,6 +416,27 @@ async function onDeleteMessage(msg: Message) {
     toast.showToast('پیام حذف شد', 'success');
   } catch {
     toast.showToast('خطا در حذف پیام', 'error');
+  }
+}
+
+function onReplyMessage(msg: Message) {
+  msgs.closeMessageContextMenu();
+  if (!msg.id) return;
+  msgs.setReplyTarget(msg);
+  nextTick(() => chatPanelRef.value?.focusInput());
+}
+
+function onCancelReply() {
+  msgs.clearReplyTarget();
+}
+
+async function onToggleReaction(msg: Message, emoji: string) {
+  msgs.closeMessageContextMenu();
+  if (!msg.id || !token.value) return;
+  try {
+    await msgs.toggleMessageReaction(token.value, msg.id, emoji);
+  } catch {
+    toast.showToast('خطا در ثبت واکنش', 'error');
   }
 }
 
@@ -755,6 +787,7 @@ function resetAuthenticatedState() {
   convs.closeConversation();
   conversations.value = [];
   msgs.clearAllMessages();
+  msgs.clearReplyTarget();
   e2ee.resetE2EEState();
   pendingAutoAnswerCallerId.value = null;
   isProfileModalOpen.value = false;
@@ -867,6 +900,7 @@ onBeforeUnmount(() => {
           :my-user-id="userId"
           :message-context-menu="messageContextMenu"
           :pull-to-refresh="pullToRefresh"
+          :replying-to="replyingTo"
           v-model:message-text="messageText"
           :recording-voice="recordingVoice"
           :recording-elapsed-sec="recordingElapsedSec"
@@ -880,6 +914,10 @@ onBeforeUnmount(() => {
           @close-message-menu="msgs.closeMessageContextMenu"
           @copy-message="onCopyMessage"
           @delete-message="onDeleteMessage"
+          @reply-message="onReplyMessage"
+          @react-message="onToggleReaction"
+          @toggle-reaction="onToggleReaction"
+          @cancel-reply="onCancelReply"
           @send-message="onSendMessage"
           @select-file="onSelectFile"
           @toggle-voice="onToggleVoice"

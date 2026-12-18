@@ -100,6 +100,7 @@ func (db *DB) migrate() error {
 		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		delivered_at TIMESTAMP,
 		read_at TIMESTAMP,
+		reply_to_id INTEGER,
 		FOREIGN KEY (sender_id) REFERENCES users(id),
 		FOREIGN KEY (receiver_id) REFERENCES users(id)
 	);
@@ -124,6 +125,17 @@ func (db *DB) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 	CREATE INDEX IF NOT EXISTS idx_conversation_participants_user_id ON conversation_participants(user_id);
 	CREATE INDEX IF NOT EXISTS idx_conversation_participants_conversation_id ON conversation_participants(conversation_id);
+
+	CREATE TABLE IF NOT EXISTS message_reactions (
+		message_id INTEGER NOT NULL,
+		user_id INTEGER NOT NULL,
+		emoji TEXT NOT NULL,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (message_id, user_id, emoji),
+		FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+		FOREIGN KEY (user_id) REFERENCES users(id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_message_reactions_message_id ON message_reactions(message_id);
 
 	CREATE TABLE IF NOT EXISTS user_device_keys (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,7 +180,50 @@ func (db *DB) migrate() error {
 		return err
 	}
 
+	// Upgrade databases created before replies existed.
+	if err := db.ensureColumn("messages", "reply_to_id", "INTEGER"); err != nil {
+		return err
+	}
+	if _, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to_id)`); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// ensureColumn adds a column to an existing table when it is missing.
+// SQLite does not support ADD COLUMN IF NOT EXISTS, so inspect table_info first.
+func (db *DB) ensureColumn(table, column, definition string) error {
+	rows, err := db.conn.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			columnType string
+			notNull    int
+			defaultVal sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultVal, &pk); err != nil {
+			return err
+		}
+		if strings.EqualFold(name, column) {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	_, err = db.conn.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, definition))
+	return err
 }
 
 func (db *DB) Close() error {

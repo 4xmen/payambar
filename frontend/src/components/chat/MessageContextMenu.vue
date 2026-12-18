@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue';
 import type { Message } from '../../types';
+import { REACTION_EMOJIS } from '../../services/funcs';
 
 const props = defineProps<{
   show: boolean;
@@ -13,11 +14,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'copy', msg: Message): void;
   (e: 'delete', msg: Message): void;
+  (e: 'reply', msg: Message): void;
+  (e: 'react', msg: Message, emoji: string): void;
   (e: 'close'): void;
 }>();
 
-const MENU_W = 200;
-const MENU_H = 110;
+const MENU_W = 220;
+const MENU_H = 260;
 const pos = computed(() => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
@@ -26,6 +29,10 @@ const pos = computed(() => {
     top: Math.max(8, Math.min(props.y, vh - MENU_H - 8)),
   };
 });
+
+function isReacted(emoji: string): boolean {
+  return Boolean(props.message?.reactions?.some((r) => r.emoji === emoji && r.reacted_by_me));
+}
 
 function onKey(e: KeyboardEvent) {
   if (props.show && e.key === 'Escape') emit('close');
@@ -41,6 +48,28 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
     :style="{ top: `${pos.top}px`, left: `${pos.left}px`, display: 'block', position: 'fixed' }"
     role="menu"
   >
+    <div class="reaction-picker" role="group" aria-label="واکنش سریع">
+      <button
+        v-for="emoji in REACTION_EMOJIS"
+        :key="emoji"
+        type="button"
+        class="reaction-picker-btn"
+        :class="{ active: isReacted(emoji) }"
+        @click="emit('react', message, emoji)"
+      >
+        {{ emoji }}
+      </button>
+    </div>
+    <button type="button" role="menuitem"
+      class="context-menu-item reply" @click="emit('reply', message)">
+      <span class="context-menu-icon">
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <path d="M9 17H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v5" />
+          <path d="m9 14 6-6-6-6" transform="translate(3 10)" />
+        </svg>
+      </span>
+      <span>پاسخ به پیام</span>
+    </button>
     <button type="button" role="menuitem"
       class="context-menu-item copy" @click="emit('copy', message)">
       <span class="context-menu-icon">

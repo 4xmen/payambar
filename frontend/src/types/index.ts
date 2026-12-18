@@ -28,6 +28,12 @@ export interface Conversation {
   last_message?: Message | null;
 }
 
+export interface MessageReaction {
+  emoji: string;
+  count: number;
+  reacted_by_me: boolean;
+}
+
 export interface Message {
   id: number | null;
   client_message_id?: string;
@@ -36,6 +42,8 @@ export interface Message {
   content: string;
   status: 'sent' | 'delivered' | 'read' | string;
   created_at: string;
+  reply_to_id?: number | null;
+  reactions?: MessageReaction[];
   file_name?: string;
   file_url?: string;
   file_content_type?: string;

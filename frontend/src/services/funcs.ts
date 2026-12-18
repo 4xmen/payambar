@@ -278,6 +278,17 @@ export function isVideoMessage(msg: Partial<Message> | null | undefined): boolea
   );
 }
 
+export const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥'];
+
+export function getReplyPreviewText(msg: Partial<Message> | null | undefined): string {
+  if (!msg) return '';
+  if (msg.file_name) return `📎 ${msg.file_name}`;
+  if (msg.file_url) return '📎 فایل';
+  const text = (msg.content || '').trim();
+  if (!text) return 'پیام';
+  return text.length > 120 ? `${text.slice(0, 120)}…` : text;
+}
+
 export function getConversationPreview(
   conv: Conversation | null | undefined,
   messagesByUser?: Record<number, Message[]>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
-import { formatRecordingDuration } from '../../services/funcs';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import type { Message } from '../../types';
+import { formatRecordingDuration, getReplyPreviewText } from '../../services/funcs';
 
 const messageText = defineModel<string>('messageText', { default: '' });
 
@@ -11,6 +12,7 @@ const props = defineProps<{
   recordingLevels?: number[];
   uploadingFile: boolean;
   sendingVoice: boolean;
+  replyingTo?: Message | null;
 }>();
 
 const emit = defineEmits<{
@@ -18,7 +20,10 @@ const emit = defineEmits<{
   (e: 'select-file', file: File): void;
   (e: 'toggle-voice'): void;
   (e: 'cancel-voice'): void;
+  (e: 'cancel-reply'): void;
 }>();
+
+const replyPreviewText = computed(() => getReplyPreviewText(props.replyingTo));
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -51,6 +56,11 @@ function resizeTextarea() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.replyingTo) {
+    event.preventDefault();
+    emit('cancel-reply');
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     emit('send');
@@ -133,6 +143,23 @@ defineExpose({
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
+    <div v-if="replyingTo" class="reply-preview-bar">
+      <div class="reply-preview-content">
+        <span class="reply-preview-label">پاسخ به پیام</span>
+        <span class="reply-preview-text">{{ replyPreviewText }}</span>
+      </div>
+      <button
+        type="button"
+        class="reply-preview-cancel"
+        @click="emit('cancel-reply')"
+        aria-label="لغو پاسخ"
+        title="لغو پاسخ"
+      >
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
     <div v-if="recordingVoice" class="input-container recording-panel" role="group" aria-label="ضبط پیام صوتی">
       <button
         type="button"

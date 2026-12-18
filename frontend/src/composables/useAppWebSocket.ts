@@ -2,7 +2,7 @@ import { nextTick, ref } from 'vue';
 import { WS_URL } from '../services/api';
 import { canConnect, createConnection, reconnectDelay, shouldReconnect } from '../services/ws';
 import { updateMessageStatus } from '../services/funcs';
-import { applyIncomingMessage } from '../services/messages';
+import { applyIncomingMessage, updateMessageReactions } from '../services/messages';
 import { findByUserId } from '../services/conversations';
 import { useAuth } from './useAuth';
 import { useConversations } from './useConversations';
@@ -252,6 +252,12 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       }
     } else if (data.type === 'status_update') {
       updateMessageStatus(msgs.messages, data.message_id, data.status);
+    } else if (data.type === 'reaction_update') {
+      updateMessageReactions(
+        msgs.messages,
+        Number(data.message_id),
+        data.reactions || []
+      );
     }
   }
 
