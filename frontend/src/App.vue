@@ -79,6 +79,7 @@ const {
   loadingConversations,
   showNewChatModal,
   conversationMenu,
+  convPullToRefresh,
 } = convs;
 const {
   messages,
@@ -147,37 +148,65 @@ async function fetchAppVersion() {
 
 // Conversation Selection and Message Loading
 async function onSelectConversation(conv: Conversation) {
+  const prevUserId = currentConversationId.value;
+  const targetUserId = conv.user_id;
+  if (prevUserId != null && Number(prevUserId) !== Number(targetUserId)) {
+    msgs.draftsByUser[Number(prevUserId)] = messageText.value;
+  }
+  if (Number(prevUserId) !== Number(targetUserId)) {
+    const savedDraft = msgs.draftsByUser[Number(targetUserId)];
+    if (savedDraft !== undefined) {
+      messageText.value = savedDraft;
+    } else if (prevUserId != null) {
+      messageText.value = '';
+    }
+  }
+  if (msgs.recordingVoice.value && Number(prevUserId) !== Number(targetUserId)) {
+    msgs.cleanupVoiceRecorder();
+  }
   msgs.clearReplyTarget();
+  msgs.resetPullToRefresh();
+  msgs.closeMessageContextMenu();
   firstUnreadMessageId.value = null;
   convs.selectConversation(conv);
-  pushHistory('chat', String(conv.user_id));
+  pushHistory('chat', String(targetUserId));
+
+  const scrollAfterRender = (unreadId: number | null) => {
+    nextTick(() => {
+      if (Number(currentConversationId.value) !== Number(targetUserId)) return;
+      if (!unreadId || !chatPanelRef.value?.scrollToMessage(unreadId)) {
+        chatPanelRef.value?.scrollToBottom();
+      }
+      if (typeof window !== 'undefined' && window.innerWidth > 768) {
+        chatPanelRef.value?.focusInput();
+      }
+    });
+  };
+
+  if (messages[targetUserId]?.length) {
+    const existingUnread = unreadIncomingIds(messages[targetUserId], userId.value || 0);
+    firstUnreadMessageId.value = existingUnread.length > 0 ? existingUnread[0] : null;
+    scrollAfterRender(firstUnreadMessageId.value);
+  }
+
   const loaded = await msgs.loadConversationMessages(
     token.value || '',
-    conv.user_id,
+    targetUserId,
     (mList) => e2ee.decryptMessageList(token.value || '', userId.value || 0, mList)
   );
+
+  if (Number(currentConversationId.value) !== Number(targetUserId)) return;
 
   const unreadIds = unreadIncomingIds(loaded, userId.value || 0);
   firstUnreadMessageId.value = unreadIds.length > 0 ? unreadIds[0] : null;
 
   const latest = loaded.length ? loaded[loaded.length - 1] : null;
   if (latest?.created_at) {
-    convs.updateConversationLastMessage(conv.user_id, latest.created_at, messages);
+    convs.updateConversationLastMessage(targetUserId, latest.created_at, messages);
   }
 
-  markVisibleConversationRead(conv.user_id, loaded);
-
-  nextTick(() => {
-    setTimeout(() => {
-      const targetUnread = firstUnreadMessageId.value;
-      if (!targetUnread || !chatPanelRef.value?.scrollToMessage(targetUnread)) {
-        chatPanelRef.value?.scrollToBottom();
-      }
-      if (typeof window !== 'undefined' && window.innerWidth > 768) {
-        chatPanelRef.value?.focusInput();
-      }
-    }, 100);
-  });
+  markVisibleConversationRead(targetUserId, loaded);
+  scrollAfterRender(firstUnreadMessageId.value);
 }
 
 // Sending Messages
@@ -206,6 +235,7 @@ async function onSendMessage() {
 
   convs.updateConversationLastMessage(receiverId, optimistic.created_at, messages);
   messageText.value = '';
+  delete msgs.draftsByUser[receiverId];
   msgs.clearReplyTarget();
   chatListOpen.value = false;
 
@@ -327,7 +357,8 @@ async function onRefreshConversation(options: { keepScroll?: boolean } = {}) {
   const loaded = await msgs.loadConversationMessages(
     token.value,
     convUserId,
-    (mList) => e2ee.decryptMessageList(token.value || '', userId.value || 0, mList)
+    (mList) => e2ee.decryptMessageList(token.value || '', userId.value || 0, mList),
+    { silent: true }
   );
   const latest = loaded.length ? loaded[loaded.length - 1] : null;
   if (latest?.created_at) {
@@ -341,6 +372,27 @@ async function onRefreshConversation(options: { keepScroll?: boolean } = {}) {
   }
 }
 
+function onConvPullStart(event: TouchEvent | MouseEvent, containerEl: HTMLElement | null) {
+  convs.handleConvPullStart(event, containerEl);
+}
+
+function onConvPullMove(event: TouchEvent | MouseEvent) {
+  convs.handleConvPullMove(event);
+}
+
+function onConvPullEnd() {
+  convs.handleConvPullEnd(async () => {
+    if (!token.value) return;
+    await convs.loadConversationsList(token.value, messages);
+    if (userId.value) {
+      await convs.hydrateEncryptedConversationPreviews(
+        token.value,
+        messages,
+        (mList) => e2ee.decryptMessageList(token.value!, userId.value!, mList)
+      );
+    }
+  });
+}
 function onPullStart(event: TouchEvent | MouseEvent) {
   const container = chatPanelRef.value?.getContainerEl?.() || null;
   msgs.handlePullStart(event, container, currentConversationId.value);
@@ -521,6 +573,7 @@ async function onDeleteConversation(conv: Conversation) {
   try {
     await convs.deleteSelectedConversation(token.value, conv);
     delete messages[conv.user_id];
+    msgs.markConversationUnloaded(conv.user_id);
     toast.showToast('گفتگو حذف شد', 'success');
   } catch {
     toast.showToast('خطا در حذف مکالمه', 'error');
@@ -676,6 +729,8 @@ watch(
   }
 );
 
+let hasInAppChatHistory = false;
+
 function pushHistory(type: 'chat' | 'modal' | 'home', name: string) {
   if (typeof window === 'undefined') return;
   let targetPath = '/';
@@ -691,12 +746,31 @@ function pushHistory(type: 'chat' | 'modal' | 'home', name: string) {
 
   if (window.location.pathname === targetPath) return;
 
-  // When switching directly between conversations, replace state to avoid an infinite back stack
   if (type === 'chat' && window.location.pathname.startsWith('/chat/')) {
     window.history.replaceState({ type, name, timestamp: Date.now() }, '', targetPath);
   } else {
+    if (type === 'chat') {
+      hasInAppChatHistory = true;
+    } else if (type === 'home') {
+      hasInAppChatHistory = false;
+    }
     window.history.pushState({ type, name, timestamp: Date.now() }, '', targetPath);
   }
+}
+
+function leaveCurrentConversation() {
+  if (currentConversationId.value != null) {
+    msgs.draftsByUser[Number(currentConversationId.value)] = messageText.value;
+    messageText.value = '';
+  }
+  if (msgs.recordingVoice.value) {
+    msgs.cleanupVoiceRecorder();
+  }
+  msgs.clearReplyTarget();
+  msgs.resetPullToRefresh();
+  msgs.closeMessageContextMenu();
+  firstUnreadMessageId.value = null;
+  convs.closeConversation();
 }
 
 async function restoreConversationById(targetUserId: number) {
@@ -773,15 +847,24 @@ async function handlePopState() {
       }
     }
   } else {
+    hasInAppChatHistory = false;
     if (currentConversationId.value || !chatListOpen.value) {
-      convs.closeConversation();
+      leaveCurrentConversation();
     }
   }
 }
 
 function onBackFromChat() {
-  convs.closeConversation();
-  pushHistory('home', '');
+  if (typeof window !== 'undefined' && hasInAppChatHistory && window.location.pathname.startsWith('/chat/')) {
+    hasInAppChatHistory = false;
+    window.history.back();
+    return;
+  }
+  hasInAppChatHistory = false;
+  leaveCurrentConversation();
+  if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+    window.history.replaceState({ type: 'home', name: '' }, '', '/');
+  }
 }
 
 function openProfileModal() {
@@ -819,9 +902,11 @@ function closeNewChatModal() {
 }
 
 function resetAuthenticatedState() {
+  hasInAppChatHistory = false;
   call.endCall({ isInitiator: true, sendWsMessage: ws.sendWsJson });
   ws.closeWebSocket(true);
-  convs.closeConversation();
+  leaveCurrentConversation();
+  convs.resetConvPullToRefresh();
   conversations.value = [];
   msgs.clearAllMessages();
   msgs.clearReplyTarget();
@@ -922,6 +1007,7 @@ onBeforeUnmount(() => {
           :conversation-menu="conversationMenu"
           :show-new-chat-modal="showNewChatModal"
           :token="token"
+          :pull-to-refresh="convPullToRefresh"
           v-model:search-query="searchQuery"
           @open-profile="openProfileModal"
           @select-conversation="onSelectConversation"
@@ -932,6 +1018,9 @@ onBeforeUnmount(() => {
           @open-new-chat="openNewChatModal"
           @close-new-chat="closeNewChatModal"
           @select-new-chat-user="onSelectNewChatUser"
+          @pull-start="onConvPullStart"
+          @pull-move="onConvPullMove"
+          @pull-end="onConvPullEnd"
         />
 
         <!-- Right Panel: Active Chat -->

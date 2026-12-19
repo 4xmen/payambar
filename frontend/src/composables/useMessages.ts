@@ -16,6 +16,8 @@ import {
 } from '../services/messages';
 
 const messages = reactive<Record<number, Message[]>>({});
+const loadedConversations = reactive<Record<number, boolean>>({});
+const draftsByUser = reactive<Record<number, string>>({});
 const loadingMessages = ref<boolean>(false);
 const loadingOlderMessages = ref<boolean>(false);
 const replyingTo = ref<Message | null>(null);
@@ -68,9 +70,13 @@ export function useMessages() {
   async function loadConversationMessages(
     token: string,
     convUserId: number,
-    decryptFn?: (messages: Message[]) => Promise<Message[]>
+    decryptFn?: (messages: Message[]) => Promise<Message[]>,
+    options?: { silent?: boolean }
   ): Promise<Message[]> {
-    loadingMessages.value = true;
+    const showLoader = !options?.silent && !loadedConversations[convUserId];
+    if (showLoader) {
+      loadingMessages.value = true;
+    }
     try {
       const res = await fetchMessages(API_URL, token, {
         userId: convUserId,
@@ -86,13 +92,16 @@ export function useMessages() {
       const rawMessages: Message[] = data.messages || [];
       const decrypted = decryptFn ? await decryptFn(rawMessages) : rawMessages;
       messages[convUserId] = decrypted;
+      loadedConversations[convUserId] = true;
       hasMoreMessages[convUserId] = hasMoreHelper(rawMessages);
       return decrypted;
     } catch (err) {
       console.error('Failed to load messages:', err);
       return messages[convUserId] || [];
     } finally {
-      loadingMessages.value = false;
+      if (showLoader) {
+        loadingMessages.value = false;
+      }
     }
   }
 
@@ -430,13 +439,31 @@ export function useMessages() {
     return distanceFromBottom <= allowance + 160;
   }
 
+  function isAtBottom(el: HTMLElement | null): boolean {
+    if (!el) return false;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    return distanceFromBottom <= 8;
+  }
+
+  function resetPullToRefresh() {
+    pullToRefresh.pulling = false;
+    pullToRefresh.refreshing = false;
+    pullToRefresh.ready = false;
+    pullToRefresh.startY = 0;
+    pullToRefresh.currentY = 0;
+  }
+
+  function markConversationUnloaded(convUserId: number) {
+    delete loadedConversations[convUserId];
+  }
+
   function handlePullStart(
     event: TouchEvent | MouseEvent,
     containerEl: HTMLElement | null,
     currentConversationId: number | null
   ) {
     if (!currentConversationId || pullToRefresh.refreshing) return;
-    if (!isNearBottom(containerEl)) return;
+    if (!isAtBottom(containerEl)) return;
     pullToRefresh.ready = true;
 
     const touch = 'touches' in event && event.touches ? event.touches[0] : (event as MouseEvent);
@@ -450,7 +477,6 @@ export function useMessages() {
     const touch = 'touches' in event && event.touches ? event.touches[0] : (event as MouseEvent);
     const deltaY = touch.clientY - pullToRefresh.startY;
 
-    // Only pull up when at bottom
     if (deltaY < 0) {
       const magnitude = Math.abs(deltaY);
       pullToRefresh.currentY = Math.min(magnitude, pullToRefresh.threshold * 1.5);
@@ -465,23 +491,34 @@ export function useMessages() {
   async function handlePullEnd(onRefresh: () => Promise<void>) {
     if (!pullToRefresh.pulling) return;
 
-    if (pullToRefresh.currentY >= pullToRefresh.threshold) {
+    const shouldRefresh = pullToRefresh.currentY >= pullToRefresh.threshold;
+    pullToRefresh.pulling = false;
+    pullToRefresh.startY = 0;
+
+    if (shouldRefresh) {
       pullToRefresh.refreshing = true;
       try {
         await onRefresh();
       } finally {
         pullToRefresh.refreshing = false;
+        pullToRefresh.currentY = 0;
+        pullToRefresh.ready = false;
       }
+    } else {
+      pullToRefresh.currentY = 0;
+      pullToRefresh.ready = false;
     }
-
-    pullToRefresh.pulling = false;
-    pullToRefresh.startY = 0;
-    pullToRefresh.currentY = 0;
   }
 
   function clearAllMessages() {
     Object.keys(messages).forEach((key) => {
       delete messages[Number(key)];
+    });
+    Object.keys(loadedConversations).forEach((key) => {
+      delete loadedConversations[Number(key)];
+    });
+    Object.keys(draftsByUser).forEach((key) => {
+      delete draftsByUser[Number(key)];
     });
     Object.keys(hasMoreMessages).forEach((key) => {
       delete hasMoreMessages[Number(key)];
@@ -492,15 +529,12 @@ export function useMessages() {
     messageText.value = '';
     loadingMessages.value = false;
     loadingOlderMessages.value = false;
-    pullToRefresh.pulling = false;
-    pullToRefresh.refreshing = false;
-    pullToRefresh.ready = false;
-    pullToRefresh.startY = 0;
-    pullToRefresh.currentY = 0;
+    resetPullToRefresh();
   }
 
   return {
     messages,
+    draftsByUser,
     loadingMessages,
     loadingOlderMessages,
     replyingTo,
@@ -531,6 +565,8 @@ export function useMessages() {
     handlePullStart,
     handlePullMove,
     handlePullEnd,
+    resetPullToRefresh,
+    markConversationUnloaded,
     isNearBottom,
   };
 }

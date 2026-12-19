@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { Conversation, SearchUser } from '../../types';
+import { ref } from 'vue';
+import type { Conversation, PullToRefreshState, SearchUser } from '../../types';
 import UserProfileBar from './UserProfileBar.vue';
 import ConversationItem from './ConversationItem.vue';
 import ConversationContextMenu from './ConversationContextMenu.vue';
@@ -25,6 +26,7 @@ defineProps<{
   };
   showNewChatModal: boolean;
   token: string | null;
+  pullToRefresh?: PullToRefreshState;
 }>();
 
 const emit = defineEmits<{
@@ -37,7 +39,12 @@ const emit = defineEmits<{
   (e: 'open-new-chat'): void;
   (e: 'close-new-chat'): void;
   (e: 'select-new-chat-user', user: SearchUser): void;
+  (e: 'pull-start', event: TouchEvent | MouseEvent, containerEl: HTMLElement | null): void;
+  (e: 'pull-move', event: TouchEvent | MouseEvent): void;
+  (e: 'pull-end'): void;
 }>();
+
+const conversationsListRef = ref<HTMLDivElement | null>(null);
 </script>
 
 <template>
@@ -84,7 +91,43 @@ const emit = defineEmits<{
     </div>
 
     <!-- Conversations List -->
-    <div class="conversations-list">
+    <div
+      ref="conversationsListRef"
+      class="conversations-list"
+      @touchstart="emit('pull-start', $event, conversationsListRef)"
+      @touchmove="emit('pull-move', $event)"
+      @touchend="emit('pull-end')"
+    >
+      <div
+        v-if="pullToRefresh"
+        class="conv-pull-to-refresh-indicator"
+        :class="{
+          visible: (pullToRefresh.pulling && pullToRefresh.currentY > 12) || pullToRefresh.refreshing,
+          ready: pullToRefresh.currentY >= pullToRefresh.threshold,
+        }"
+        :style="
+          pullToRefresh.refreshing
+            ? { height: '44px' }
+            : pullToRefresh.pulling && pullToRefresh.currentY > 12
+              ? { height: `${Math.min(pullToRefresh.currentY, 64)}px` }
+              : undefined
+        "
+      >
+        <div v-if="pullToRefresh.refreshing" class="refresh-spinner">
+          <svg class="icon-svg" viewBox="0 0 24 24">
+            <path
+              d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16"
+            />
+          </svg>
+        </div>
+        <div
+          v-else-if="pullToRefresh.currentY >= pullToRefresh.threshold"
+          class="refresh-hint"
+        >
+          رها کنید
+        </div>
+        <div v-else class="refresh-hint">برای بروزرسانی به پایین بکشید</div>
+      </div>
       <div v-if="loadingConversations && filteredConversations.length === 0" class="conversation-skeleton-list">
         <div
           v-for="n in 6"

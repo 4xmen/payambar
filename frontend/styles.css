@@ -2039,7 +2039,7 @@ dialog.modal.modal-closing .modal-content {
 
 /* --- Pull to Refresh Indicator --- */
 .pull-to-refresh-indicator {
-    position: fixed;
+    position: absolute;
     bottom: calc(var(--input-area-offset) + env(safe-area-inset-bottom));
     left: 0;
     right: 0;
@@ -2055,6 +2055,22 @@ dialog.modal.modal-closing .modal-content {
 
 .pull-to-refresh-indicator.visible,
 .pull-to-refresh-indicator.ready {
+    opacity: 1;
+}
+
+.conv-pull-to-refresh-indicator {
+    height: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.2s, height 0.2s;
+    pointer-events: none;
+}
+
+.conv-pull-to-refresh-indicator.visible,
+.conv-pull-to-refresh-indicator.ready {
     opacity: 1;
 }
 

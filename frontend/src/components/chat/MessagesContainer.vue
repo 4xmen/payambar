@@ -240,13 +240,15 @@ defineExpose({
     v-if="currentConversationId"
     class="pull-to-refresh-indicator"
     :class="{
-      visible: pullToRefresh.pulling || pullToRefresh.refreshing,
+      visible: (pullToRefresh.pulling && pullToRefresh.currentY > 12) || pullToRefresh.refreshing,
       ready: pullToRefresh.currentY >= pullToRefresh.threshold,
     }"
     :style="
-      pullToRefresh.pulling || pullToRefresh.refreshing
-        ? { transform: `translateY(-${pullToRefresh.currentY}px)` }
-        : undefined
+      pullToRefresh.refreshing
+        ? { transform: 'translateY(-48px)' }
+        : pullToRefresh.pulling && pullToRefresh.currentY > 12
+          ? { transform: `translateY(-${pullToRefresh.currentY}px)` }
+          : undefined
     "
   >
     <div v-if="pullToRefresh.refreshing" class="refresh-spinner">

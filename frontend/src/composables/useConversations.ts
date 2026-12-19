@@ -1,5 +1,5 @@
 import { computed, reactive, ref } from 'vue';
-import type { Conversation, Message } from '../types';
+import type { Conversation, Message, PullToRefreshState } from '../types';
 import { API_URL, handleUnauthorized } from '../services/api';
 import {
   clearUnreadCount,
@@ -31,6 +31,15 @@ const conversationMenu = reactive<{
   x: 0,
   y: 0,
   conversation: null,
+});
+
+const convPullToRefresh = reactive<PullToRefreshState>({
+  startY: 0,
+  currentY: 0,
+  pulling: false,
+  refreshing: false,
+  threshold: 72,
+  ready: false,
 });
 
 export function useConversations() {
@@ -289,6 +298,59 @@ function reconcileConversations(
     conversationMenu.conversation = null;
   }
 
+  function resetConvPullToRefresh() {
+    convPullToRefresh.pulling = false;
+    convPullToRefresh.refreshing = false;
+    convPullToRefresh.ready = false;
+    convPullToRefresh.startY = 0;
+    convPullToRefresh.currentY = 0;
+  }
+
+  function handleConvPullStart(event: TouchEvent | MouseEvent, containerEl: HTMLElement | null) {
+    if (convPullToRefresh.refreshing || !containerEl || containerEl.scrollTop > 8) return;
+    convPullToRefresh.ready = true;
+    const touch = 'touches' in event && event.touches ? event.touches[0] : (event as MouseEvent);
+    convPullToRefresh.startY = touch.clientY;
+    convPullToRefresh.pulling = true;
+  }
+
+  function handleConvPullMove(event: TouchEvent | MouseEvent) {
+    if (!convPullToRefresh.pulling || convPullToRefresh.refreshing) return;
+    const touch = 'touches' in event && event.touches ? event.touches[0] : (event as MouseEvent);
+    const deltaY = touch.clientY - convPullToRefresh.startY;
+
+    if (deltaY > 0) {
+      convPullToRefresh.currentY = Math.min(deltaY, convPullToRefresh.threshold * 1.5);
+      if (deltaY > 10 && event.cancelable) {
+        event.preventDefault();
+      }
+    } else {
+      convPullToRefresh.currentY = 0;
+    }
+  }
+
+  async function handleConvPullEnd(onRefresh: () => Promise<void>) {
+    if (!convPullToRefresh.pulling) return;
+
+    const shouldRefresh = convPullToRefresh.currentY >= convPullToRefresh.threshold;
+    convPullToRefresh.pulling = false;
+    convPullToRefresh.startY = 0;
+
+    if (shouldRefresh) {
+      convPullToRefresh.refreshing = true;
+      try {
+        await onRefresh();
+      } finally {
+        convPullToRefresh.refreshing = false;
+        convPullToRefresh.currentY = 0;
+        convPullToRefresh.ready = false;
+      }
+    } else {
+      convPullToRefresh.currentY = 0;
+      convPullToRefresh.ready = false;
+    }
+  }
+
   return {
     conversations,
     currentConversationId,
@@ -298,6 +360,7 @@ function reconcileConversations(
     chatListOpen,
     showNewChatModal,
     conversationMenu,
+    convPullToRefresh,
     filteredConversations,
     sortList,
     updateConversationLastMessage,
@@ -311,6 +374,10 @@ function reconcileConversations(
     markConversationRead,
     openConversationMenu,
     closeConversationMenu,
+    handleConvPullStart,
+    handleConvPullMove,
+    handleConvPullEnd,
+    resetConvPullToRefresh,
     setConversationOnlineStatus,
   };
 }
