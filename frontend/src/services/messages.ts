@@ -85,7 +85,7 @@ export function buildOptimisticTextMessage({
     sender_id: userId,
     receiver_id: receiverId,
     content,
-    status: 'sent',
+    status: 'sending',
     created_at: createdAt || new Date().toISOString(),
     ...(replyToId ? { reply_to_id: replyToId } : {}),
   };

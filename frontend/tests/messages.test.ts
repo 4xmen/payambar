@@ -23,7 +23,7 @@ describe('PayambarMessages', () => {
   });
 
   describe('buildOptimisticTextMessage', () => {
-    it('creates optimistic message with sent status', () => {
+    it('creates optimistic message with sending status', () => {
       const msg = PayambarMessages.buildOptimisticTextMessage({
         userId: 1,
         receiverId: 2,
@@ -38,7 +38,7 @@ describe('PayambarMessages', () => {
         sender_id: 1,
         receiver_id: 2,
         content: 'hello',
-        status: 'sent',
+        status: 'sending',
         created_at: '2026-02-23T10:00:00Z',
       });
     });

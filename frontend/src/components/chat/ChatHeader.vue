@@ -4,6 +4,7 @@ import type { Conversation } from '../../types';
 defineProps<{
   conversation: Conversation | null;
   currentConversationId: number | null;
+  isTyping?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -53,7 +54,8 @@ const emit = defineEmits<{
           <span class="chat-header-name">
             {{ conversation.display_name || conversation.username }}
           </span>
-          <span class="chat-header-status" role="status" v-if="conversation.is_online">آنلاین</span>
+          <span class="chat-header-status" role="status" v-if="isTyping">در حال نوشتن...</span>
+          <span class="chat-header-status" role="status" v-else-if="conversation.is_online">آنلاین</span>
         </div>
       </template>
     </div>

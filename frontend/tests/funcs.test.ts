@@ -186,16 +186,18 @@ describe('PayambarFuncs', () => {
   });
 
   describe('shouldShowMessageStatus', () => {
-    it('shows status only on sender latest sent message', () => {
+    it('shows status on last sent message and when status changes', () => {
       const messages = [
         { id: 1, sender_id: 10, receiver_id: 20, content: '1', status: 'read', created_at: '' },
-        { id: 2, sender_id: 20, receiver_id: 10, content: '2', status: 'read', created_at: '' },
-        { id: 3, sender_id: 10, receiver_id: 20, content: '3', status: 'delivered', created_at: '' },
+        { id: 2, sender_id: 10, receiver_id: 20, content: '2', status: 'read', created_at: '' },
+        { id: 3, sender_id: 20, receiver_id: 10, content: '3', status: 'read', created_at: '' },
+        { id: 4, sender_id: 10, receiver_id: 20, content: '4', status: 'delivered', created_at: '' },
       ];
 
       expect(PayambarFuncs.shouldShowMessageStatus(messages[0], 0, messages, 10)).toBe(false);
-      expect(PayambarFuncs.shouldShowMessageStatus(messages[1], 1, messages, 10)).toBe(false);
-      expect(PayambarFuncs.shouldShowMessageStatus(messages[2], 2, messages, 10)).toBe(true);
+      expect(PayambarFuncs.shouldShowMessageStatus(messages[1], 1, messages, 10)).toBe(true);
+      expect(PayambarFuncs.shouldShowMessageStatus(messages[2], 2, messages, 10)).toBe(false);
+      expect(PayambarFuncs.shouldShowMessageStatus(messages[3], 3, messages, 10)).toBe(true);
     });
   });
 

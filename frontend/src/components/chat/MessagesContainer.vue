@@ -12,6 +12,7 @@ const props = defineProps<{
   messages: Message[];
   myUserId: number | null;
   pullToRefresh: PullToRefreshState;
+  firstUnreadMessageId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -153,8 +154,20 @@ function handleScroll(event: Event) {
   }
 }
 
+function scrollToMessage(messageId: number): boolean {
+  const container = containerRef.value;
+  if (!container) return false;
+  const target = container.querySelector<HTMLElement>(
+    `[data-message-id="${messageId}"]`
+  );
+  if (!target) return false;
+  target.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+  return true;
+}
+
 defineExpose({
   containerRef,
+  scrollToMessage,
 });
 </script>
 
@@ -197,6 +210,13 @@ defineExpose({
       >
       <div v-if="showDaySeparator(index)" class="day-separator" role="separator">
         <span>{{ formatDayLabel(msg.created_at) }}</span>
+      </div>
+      <div
+        v-if="firstUnreadMessageId && msg.id === firstUnreadMessageId"
+        class="unread-divider"
+        role="separator"
+      >
+        <span>پیام‌های خوانده‌نشده</span>
       </div>
       <MessageItem
         :message="msg"

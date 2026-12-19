@@ -1,4 +1,4 @@
-import { nextTick, ref } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 import { WS_URL } from '../services/api';
 import { canConnect, createConnection, reconnectDelay, shouldReconnect } from '../services/ws';
 import { updateMessageStatus } from '../services/funcs';
@@ -14,6 +14,7 @@ import { playBusyTone } from '../services/sound';
 
 export interface AppWebSocketOptions {
   onIncomingMessageScroll?: () => void;
+  isChatNearBottom?: () => boolean;
   onSaveCallLog?: (otherUserId: number, text: string) => void;
 }
 
@@ -23,6 +24,8 @@ const wsReconnectAttempts = ref<number>(0);
 const wsMaxReconnectAttempts = 50;
 const wsReconnectBaseDelay = 1000;
 const wsReconnectMaxDelay = 30000;
+const typingUsers = reactive<Record<number, boolean>>({});
+const typingTimers: Record<number, any> = {};
 
 let wsReconnectTimer: any = null;
 let wsIntentionalClose = false;
@@ -58,6 +61,13 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     if (intentional) {
       wsReconnectAttempts.value = 0;
       serverOffline.value = false;
+      Object.keys(typingTimers).forEach((k) => {
+        clearTimeout(typingTimers[Number(k)]);
+        delete typingTimers[Number(k)];
+      });
+      Object.keys(typingUsers).forEach((k) => {
+        delete typingUsers[Number(k)];
+      });
     }
   }
 
@@ -241,16 +251,23 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       );
 
       if (!isFromMe) {
+        if (typingTimers[senderId]) {
+          clearTimeout(typingTimers[senderId]);
+          delete typingTimers[senderId];
+        }
+        typingUsers[senderId] = false;
         convs.setConversationOnlineStatus(convUser, true);
         if (Number(convs.currentConversationId.value) === convUser) {
           sendWsJson({ type: 'mark_delivered', message_id: data.message_id });
-          // Only count it as read if the user can actually see it.
-          if (typeof document === 'undefined' || !document.hidden) {
+          const nearBottom = options?.isChatNearBottom ? options.isChatNearBottom() : true;
+          if ((typeof document === 'undefined' || !document.hidden) && nearBottom) {
             sendWsJson({ type: 'mark_read', message_id: data.message_id });
           }
-          nextTick(() => {
-            options?.onIncomingMessageScroll?.();
-          });
+          if (nearBottom) {
+            nextTick(() => {
+              options?.onIncomingMessageScroll?.();
+            });
+          }
         } else {
           sendWsJson({ type: 'mark_delivered', message_id: data.message_id });
           convs.loadConversationsList(auth.token.value || '', msgs.messages);
@@ -261,7 +278,25 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         });
       }
     } else if (data.type === 'status_update') {
-      updateMessageStatus(msgs.messages, data.message_id, data.status);
+      if (Array.isArray(data.message_ids)) {
+        for (const id of data.message_ids) {
+          updateMessageStatus(msgs.messages, id, data.status);
+        }
+      } else if (data.message_id != null) {
+        updateMessageStatus(msgs.messages, data.message_id, data.status);
+      }
+    } else if (data.type === 'typing') {
+      const senderId = Number(data.sender_id);
+      if (senderId > 0) {
+        typingUsers[senderId] = true;
+        if (typingTimers[senderId]) {
+          clearTimeout(typingTimers[senderId]);
+        }
+        typingTimers[senderId] = setTimeout(() => {
+          typingUsers[senderId] = false;
+          delete typingTimers[senderId];
+        }, 3500);
+      }
     } else if (data.type === 'reaction_update') {
       updateMessageReactions(
         msgs.messages,
@@ -276,6 +311,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     wsConnected,
     wsReconnectAttempts,
     wsMaxReconnectAttempts,
+    typingUsers,
     connectWebSocket,
     closeWebSocket,
     sendWsJson,

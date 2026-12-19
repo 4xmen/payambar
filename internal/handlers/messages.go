@@ -51,6 +51,10 @@ type StatusBroadcaster interface {
 	BroadcastStatusUpdate(messageID, senderID, receiverID int, status string)
 }
 
+type BatchStatusBroadcaster interface {
+	BroadcastBatchStatusUpdate(messageIDs []int, senderID, receiverID int, status string)
+}
+
 // ReactionBroadcaster broadcasts message reaction changes via WebSocket
 type ReactionBroadcaster interface {
 	BroadcastReactionUpdate(messageID, senderID, receiverID int, reactions []models.MessageReaction)
@@ -985,9 +989,13 @@ func (h *MessageHandler) MarkConversationAsRead(c *gin.Context) {
 	}
 	rows.Close()
 
-	if h.statusBC != nil {
-		for _, id := range ids {
-			h.statusBC.BroadcastStatusUpdate(id, peerID, currentUserID, "read")
+	if h.statusBC != nil && len(ids) > 0 {
+		if batchBC, ok := h.statusBC.(BatchStatusBroadcaster); ok {
+			batchBC.BroadcastBatchStatusUpdate(ids, peerID, currentUserID, "read")
+		} else {
+			for _, id := range ids {
+				h.statusBC.BroadcastStatusUpdate(id, peerID, currentUserID, "read")
+			}
 		}
 	}
 

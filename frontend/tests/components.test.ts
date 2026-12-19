@@ -248,7 +248,7 @@ describe('Component Unit Tests', () => {
       expect(wrapper.findAll('.message-status svg path').length).toBe(1);
     });
 
-    it('does not show message status for older messages when newer sent message exists', () => {
+    it('does not show message status for older messages when newer sent message has same status', () => {
       const msg1: Message = {
         id: 1,
         sender_id: 1,
@@ -262,7 +262,7 @@ describe('Component Unit Tests', () => {
         sender_id: 1,
         receiver_id: 2,
         content: 'پیام دوم',
-        status: 'sent',
+        status: 'read',
         created_at: '2026-02-23T10:01:00Z',
       };
 

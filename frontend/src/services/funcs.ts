@@ -266,12 +266,12 @@ export function shouldShowMessageStatus(
   if (!msg) return false;
   if (Number(msg.sender_id) !== Number(userId)) return false;
   const list = messages || [];
-  for (let i = list.length - 1; i >= 0; i--) {
+  for (let i = index + 1; i < list.length; i++) {
     if (Number(list[i]?.sender_id) === Number(userId)) {
-      return i === index;
+      return list[i]?.status !== msg.status;
     }
   }
-  return false;
+  return true;
 }
 
 export function parseTimestamp(value: string | null | undefined): number {

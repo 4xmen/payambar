@@ -167,10 +167,14 @@ const replyPreview = computed(() => {
         <span
           v-if="shouldShowMessageStatus(message, index, allMessages, myUserId)"
           class="message-status"
-          :class="'status-' + message.status"
-          :title="message.status === 'read' ? 'خوانده شد' : message.status === 'delivered' ? 'تحویل داده شد' : 'ارسال شد'"
+          :class="'status-' + (message.id == null ? 'sending' : message.status)"
+          :title="message.id == null || message.status === 'sending' ? 'در حال ارسال...' : message.status === 'read' ? 'خوانده شد' : message.status === 'delivered' ? 'تحویل داده شد' : 'ارسال شد'"
         >
-          <svg v-if="message.status === 'read' || message.status === 'delivered'" class="icon-svg" viewBox="0 0 24 24">
+          <svg v-if="message.id == null || message.status === 'sending'" class="icon-svg" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+          <svg v-else-if="message.status === 'read' || message.status === 'delivered'" class="icon-svg" viewBox="0 0 24 24">
             <path d="M18 6 7 17l-5-5" />
             <path d="m22 10-7.5 7.5L13 16" />
           </svg>

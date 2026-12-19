@@ -43,6 +43,7 @@ const ws = useAppWebSocket({
   onIncomingMessageScroll: () => {
     chatPanelRef.value?.scrollToBottom();
   },
+  isChatNearBottom: () => msgs.isNearBottom(chatPanelRef.value?.getContainerEl?.() || null),
   onSaveCallLog: saveCallLog,
 });
 
@@ -102,10 +103,11 @@ const {
   isMuted,
   isSpeaking,
 } = call;
-const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts } = ws;
+const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts, typingUsers } = ws;
 
 const appVersion = ref<string>('');
 const isProfileModalOpen = ref<boolean>(false);
+const firstUnreadMessageId = ref<number | null>(null);
 let clientMsgSeq = 0;
 
 function nextClientId(prefix: string): string {
@@ -146,6 +148,7 @@ async function fetchAppVersion() {
 // Conversation Selection and Message Loading
 async function onSelectConversation(conv: Conversation) {
   msgs.clearReplyTarget();
+  firstUnreadMessageId.value = null;
   convs.selectConversation(conv);
   pushHistory('chat', String(conv.user_id));
   const loaded = await msgs.loadConversationMessages(
@@ -153,6 +156,9 @@ async function onSelectConversation(conv: Conversation) {
     conv.user_id,
     (mList) => e2ee.decryptMessageList(token.value || '', userId.value || 0, mList)
   );
+
+  const unreadIds = unreadIncomingIds(loaded, userId.value || 0);
+  firstUnreadMessageId.value = unreadIds.length > 0 ? unreadIds[0] : null;
 
   const latest = loaded.length ? loaded[loaded.length - 1] : null;
   if (latest?.created_at) {
@@ -163,7 +169,10 @@ async function onSelectConversation(conv: Conversation) {
 
   nextTick(() => {
     setTimeout(() => {
-      chatPanelRef.value?.scrollToBottom();
+      const targetUnread = firstUnreadMessageId.value;
+      if (!targetUnread || !chatPanelRef.value?.scrollToMessage(targetUnread)) {
+        chatPanelRef.value?.scrollToBottom();
+      }
       if (typeof window !== 'undefined' && window.innerWidth > 768) {
         chatPanelRef.value?.focusInput();
       }
@@ -183,6 +192,7 @@ async function onSendMessage() {
   }
 
   const receiverId = Number(currentConversationId.value);
+  firstUnreadMessageId.value = null;
   const clientMessageId = nextClientId('client');
   const replyToId = msgs.replyingTo.value?.id || undefined;
 
@@ -228,9 +238,18 @@ async function onSendMessage() {
   });
 }
 
+function onTyping() {
+  if (!currentConversationId.value || !wsConnected.value) return;
+  ws.sendWsJson({
+    type: 'typing',
+    receiver_id: Number(currentConversationId.value),
+  });
+}
+
 async function onSelectFile(file: File) {
   if (!currentConversationId.value || !token.value || !userId.value) return;
   const receiverId = Number(currentConversationId.value);
+  firstUnreadMessageId.value = null;
   const replyToId = msgs.replyingTo.value?.id || undefined;
   const msg = await msgs.uploadFileMessage({
     token: token.value,
@@ -463,7 +482,18 @@ function markVisibleConversationRead(convUserId: number, list?: Message[]) {
 
 function onVisibilityChange() {
   if (document.hidden || currentConversationId.value == null) return;
-  markVisibleConversationRead(Number(currentConversationId.value));
+  const container = chatPanelRef.value?.getContainerEl?.() || null;
+  if (!container || msgs.isNearBottom(container)) {
+    markVisibleConversationRead(Number(currentConversationId.value));
+  }
+}
+
+function onMessagesScroll(event: Event) {
+  if (currentConversationId.value == null) return;
+  const container = event.target as HTMLElement | null;
+  if (container && msgs.isNearBottom(container)) {
+    markVisibleConversationRead(Number(currentConversationId.value));
+  }
 }
 
 async function onMarkConversationRead(conv: Conversation) {
@@ -924,6 +954,8 @@ onBeforeUnmount(() => {
           :recording-levels="recordingLevels"
           :uploading-file="uploadingFile"
           :sending-voice="sendingVoice"
+          :is-typing="Boolean(currentConversationId && typingUsers[currentConversationId])"
+          :first-unread-message-id="firstUnreadMessageId"
           @back="onBackFromChat"
           @start-call="onStartCall"
           @load-older="onLoadOlder"
@@ -936,9 +968,11 @@ onBeforeUnmount(() => {
           @toggle-reaction="onToggleReaction"
           @cancel-reply="onCancelReply"
           @send-message="onSendMessage"
+          @typing="onTyping"
           @select-file="onSelectFile"
           @toggle-voice="onToggleVoice"
           @cancel-voice="msgs.cleanupVoiceRecorder"
+          @messages-scroll="onMessagesScroll"
           @pull-start="onPullStart"
           @pull-move="onPullMove"
           @pull-end="onPullEnd"

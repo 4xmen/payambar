@@ -21,6 +21,7 @@ const emit = defineEmits<{
   (e: 'toggle-voice'): void;
   (e: 'cancel-voice'): void;
   (e: 'cancel-reply'): void;
+  (e: 'typing'): void;
 }>();
 
 const replyPreviewText = computed(() => getReplyPreviewText(props.replyingTo));
@@ -28,6 +29,7 @@ const replyPreviewText = computed(() => getReplyPreviewText(props.replyingTo));
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const isDraggingOver = ref<boolean>(false);
+let lastTypingSentAt = 0;
 
 // The textarea is not rendered while recording, so listen globally.
 function onRecordingKey(event: KeyboardEvent) {
@@ -53,6 +55,16 @@ function resizeTextarea() {
   if (!input) return;
   input.style.height = 'auto';
   input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+}
+
+function onTextInput() {
+  resizeTextarea();
+  if (!messageText.value.trim()) return;
+  const now = Date.now();
+  if (now - lastTypingSentAt >= 2000) {
+    lastTypingSentAt = now;
+    emit('typing');
+  }
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -238,7 +250,7 @@ defineExpose({
         ref="textareaRef"
         rows="1"
         v-model="messageText"
-        @input="resizeTextarea"
+        @input="onTextInput"
         @keydown="onKeydown"
         enterkeyhint="send"
         dir="auto"

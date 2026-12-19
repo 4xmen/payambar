@@ -64,6 +64,7 @@ type InboundEvent struct {
 type MessageEvent struct {
 	Type           string                   `json:"type"` // "message", "status_update", "reaction_update"
 	MessageID      int                      `json:"message_id,omitempty"`
+	MessageIDs     []int                    `json:"message_ids,omitempty"`
 	ReplyToID      int                      `json:"reply_to_id,omitempty"`
 	ClientMsgID    string                   `json:"client_message_id,omitempty"`
 	SenderID       int                      `json:"sender_id,omitempty"`
@@ -165,6 +166,19 @@ func (h *Hub) BroadcastStatusUpdate(messageID, senderID, receiverID int, status 
 	h.enqueueBroadcast(&MessageEvent{
 		Type:       "status_update",
 		MessageID:  messageID,
+		Status:     status,
+		SenderID:   senderID,
+		ReceiverID: receiverID,
+	})
+}
+
+func (h *Hub) BroadcastBatchStatusUpdate(messageIDs []int, senderID, receiverID int, status string) {
+	if len(messageIDs) == 0 {
+		return
+	}
+	h.enqueueBroadcast(&MessageEvent{
+		Type:       "status_update",
+		MessageIDs: messageIDs,
 		Status:     status,
 		SenderID:   senderID,
 		ReceiverID: receiverID,
@@ -456,7 +470,7 @@ func (c *Client) readPump() {
 			c.handleMarkDelivered(&event)
 		case "mark_read":
 			c.handleMarkRead(&event)
-		case "call_offer", "call_answer", "ice_candidate", "call_reject", "call_hangup", "call_ringing":
+		case "call_offer", "call_answer", "ice_candidate", "call_reject", "call_hangup", "call_ringing", "typing":
 			c.handleSignalingEvent(&event)
 		}
 	}

@@ -3662,6 +3662,25 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
     font-weight: 600;
 }
 
+.unread-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0.75rem 0;
+    color: var(--primary);
+    font-size: var(--font-xs);
+    font-weight: 600;
+}
+
+.unread-divider::before,
+.unread-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--primary);
+    opacity: 0.35;
+}
+
 .message.group-prev {
     margin-top: -0.4rem;
 }

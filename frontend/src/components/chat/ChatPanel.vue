@@ -30,6 +30,8 @@ const props = defineProps<{
   uploadingFile: boolean;
   sendingVoice: boolean;
   replyingTo?: Message | null;
+  isTyping?: boolean;
+  firstUnreadMessageId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -45,6 +47,7 @@ const emit = defineEmits<{
   (e: 'toggle-reaction', msg: Message, emoji: string): void;
   (e: 'cancel-reply'): void;
   (e: 'send-message'): void;
+  (e: 'typing'): void;
   (e: 'select-file', file: File): void;
   (e: 'toggle-voice'): void;
   (e: 'cancel-voice'): void;
@@ -145,9 +148,14 @@ function getContainerEl() {
   return messagesContainerRef.value?.containerRef || null;
 }
 
+function scrollToMessage(messageId: number): boolean {
+  return messagesContainerRef.value?.scrollToMessage(messageId) || false;
+}
+
 defineExpose({
   scrollToBottom,
   scrollToBottomSmooth,
+  scrollToMessage,
   focusInput,
   getContainerEl,
   messagesContainerRef,
@@ -159,6 +167,7 @@ defineExpose({
     <ChatHeader
       :conversation="conversation"
       :current-conversation-id="currentConversationId"
+      :is-typing="isTyping"
       @back="emit('back')"
       @call="emit('start-call')"
     />
@@ -172,6 +181,7 @@ defineExpose({
       :messages="messages"
       :my-user-id="myUserId"
       :pull-to-refresh="pullToRefresh"
+      :first-unread-message-id="firstUnreadMessageId"
       @load-older="emit('load-older')"
       @open-message-menu="(ev, m) => emit('open-message-menu', ev, m)"
       @scroll="handleMessagesScroll"
@@ -226,6 +236,7 @@ defineExpose({
       :sending-voice="sendingVoice"
       :replying-to="replyingTo"
       @send="emit('send-message')"
+      @typing="emit('typing')"
       @select-file="emit('select-file', $event)"
       @toggle-voice="emit('toggle-voice')"
       @cancel-voice="emit('cancel-voice')"
