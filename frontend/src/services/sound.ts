@@ -16,6 +16,10 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+export function unlockAudio(): void {
+  getAudioContext();
+}
+
 function stopActiveNodes() {
   activeNodes.forEach(({ osc, gain }) => {
     try {

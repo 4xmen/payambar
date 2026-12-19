@@ -11,7 +11,10 @@ import {
 import { playRingback, playRingtone, stopAllSounds } from '../services/sound';
 import { useToast } from './useToast';
 
+export type CallConnectionState = 'connecting' | 'connected' | 'reconnecting';
+
 const iceServers = ref<RTCIceServer[]>([]);
+let iceConfigPromise: Promise<void> | null = null;
 const localStream = ref<MediaStream | null>(null);
 const remoteStream = ref<MediaStream | null>(null);
 const peerConnection = ref<RTCPeerConnection | null>(null);
@@ -22,6 +25,8 @@ const outgoingCall = ref<OutgoingCall | null>(null);
 const activeCall = ref<ActiveCall | null>(null);
 const pendingAutoAnswer = ref<boolean>(false);
 const isMuted = ref<boolean>(false);
+const isSpeaking = ref<boolean>(false);
+const callConnectionState = ref<CallConnectionState>('connecting');
 
 const callDuration = ref<string>('');
 let callTimer: any = null;
@@ -29,10 +34,29 @@ let callStartTime: number | null = null;
 let wakeLockSentinel: any = null;
 let outgoingTimeoutTimer: any = null;
 let incomingTimeoutTimer: any = null;
+let micMonitorTimer: any = null;
+let micMonitorCtx: AudioContext | null = null;
 
 export function useCall() {
   async function loadWebRTCConfig(token: string) {
-    iceServers.value = await fetchWebRTCConfigApi(API_URL, token);
+    if (!token) return;
+    iceConfigPromise = fetchWebRTCConfigApi(API_URL, token)
+      .then((servers) => {
+        iceServers.value = servers;
+      })
+      .finally(() => {
+        iceConfigPromise = null;
+      });
+    await iceConfigPromise;
+  }
+
+  async function ensureIceServers() {
+    if (iceConfigPromise) {
+      await iceConfigPromise;
+    }
+    if (iceServers.value.length === 0) {
+      iceServers.value = [{ urls: 'stun:stun.l.google.com:19302' }];
+    }
   }
 
   function clearCallTimeouts() {
@@ -85,6 +109,58 @@ export function useCall() {
     }
   }
 
+  function stopMicMonitor() {
+    if (micMonitorTimer) {
+      clearInterval(micMonitorTimer);
+      micMonitorTimer = null;
+    }
+    if (micMonitorCtx) {
+      micMonitorCtx.close().catch(() => {});
+      micMonitorCtx = null;
+    }
+    isSpeaking.value = false;
+  }
+
+  function startMicMonitor(stream: MediaStream) {
+    stopMicMonitor();
+    try {
+      const Ctx = typeof window !== 'undefined' && (window.AudioContext || (window as any).webkitAudioContext);
+      if (!Ctx) return;
+      micMonitorCtx = new Ctx();
+      const analyser = micMonitorCtx.createAnalyser();
+      analyser.fftSize = 256;
+      micMonitorCtx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      micMonitorTimer = setInterval(() => {
+        if (isMuted.value) {
+          isSpeaking.value = false;
+          return;
+        }
+        analyser.getByteTimeDomainData(data);
+        let peak = 0;
+        for (let i = 0; i < data.length; i++) {
+          peak = Math.max(peak, Math.abs(data[i] - 128) / 128);
+        }
+        isSpeaking.value = peak > 0.04;
+      }, 150);
+    } catch {
+      isSpeaking.value = false;
+    }
+  }
+
+  function prepareRemoteAudio(): HTMLAudioElement | null {
+    if (typeof document === 'undefined') return null;
+    let remoteAudio = document.getElementById('remote-audio') as HTMLAudioElement | null;
+    if (!remoteAudio) {
+      remoteAudio = document.createElement('audio');
+      remoteAudio.id = 'remote-audio';
+      remoteAudio.autoplay = true;
+      (remoteAudio as any).playsInline = true;
+      document.body.appendChild(remoteAudio);
+    }
+    return remoteAudio;
+  }
+
   function toggleMute(): boolean {
     if (!localStream.value) return false;
     const tracks = localStream.value.getAudioTracks();
@@ -94,6 +170,9 @@ export function useCall() {
       track.enabled = !nextState;
     });
     isMuted.value = nextState;
+    if (nextState) {
+      isSpeaking.value = false;
+    }
     return isMuted.value;
   }
 
@@ -124,10 +203,49 @@ export function useCall() {
 
   function setupPeerConnection(
     otherUserId: number,
-    sendWsMessage: (msg: Record<string, unknown>) => void
+    sendWsMessage: (msg: Record<string, unknown>) => void,
+    onSaveCallLog?: (otherUserId: number, text: string) => void
   ) {
     const pc = new RTCPeerConnection({ iceServers: iceServers.value });
     peerConnection.value = pc;
+
+    const handleConnected = () => {
+      if (peerConnection.value !== pc) return;
+      callConnectionState.value = 'connected';
+      if (!callStartTime) {
+        startCallTimer();
+      }
+    };
+
+    const handleFailed = () => {
+      if (peerConnection.value !== pc) return;
+      useToast().showToast('ارتباط صوتی قطع شد', 'error');
+      endCall({ isInitiator: true, sendWsMessage, onSaveCallLog });
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (peerConnection.value !== pc) return;
+      if (pc.connectionState === 'connected') {
+        handleConnected();
+      } else if (pc.connectionState === 'disconnected') {
+        callConnectionState.value = 'reconnecting';
+        pc.restartIce?.();
+      } else if (pc.connectionState === 'failed') {
+        handleFailed();
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (peerConnection.value !== pc) return;
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        handleConnected();
+      } else if (pc.iceConnectionState === 'disconnected' && callConnectionState.value === 'connected') {
+        callConnectionState.value = 'reconnecting';
+        pc.restartIce?.();
+      } else if (pc.iceConnectionState === 'failed' && pc.connectionState !== 'failed') {
+        handleFailed();
+      }
+    };
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
@@ -142,16 +260,11 @@ export function useCall() {
     pc.ontrack = (event) => {
       remoteStream.value =
         event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
-      let remoteAudio = document.getElementById('remote-audio') as HTMLAudioElement;
-      if (!remoteAudio) {
-        remoteAudio = document.createElement('audio');
-        remoteAudio.id = 'remote-audio';
-        remoteAudio.autoplay = true;
-        (remoteAudio as any).playsInline = true;
-        document.body.appendChild(remoteAudio);
+      const remoteAudio = prepareRemoteAudio();
+      if (remoteAudio) {
+        remoteAudio.srcObject = remoteStream.value;
+        remoteAudio.play().catch((err) => console.error('Error playing remote audio:', err));
       }
-      remoteAudio.srcObject = remoteStream.value;
-      remoteAudio.play().catch((err) => console.error('Error playing remote audio:', err));
     };
   }
 
@@ -195,10 +308,13 @@ export function useCall() {
     }, 40000);
 
     try {
+      prepareRemoteAudio();
+      await ensureIceServers();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       localStream.value = stream;
+      startMicMonitor(stream);
       await acquireWakeLock();
-      setupPeerConnection(receiverId, sendWsMessage);
+      setupPeerConnection(receiverId, sendWsMessage, onSaveCallLog);
 
       stream.getTracks().forEach((track) => {
         peerConnection.value?.addTrack(track, stream);
@@ -255,16 +371,20 @@ export function useCall() {
   ) {
     if (!incomingCall.value) return;
     clearCallTimeouts();
+    stopMicMonitor();
     stopAllSounds();
     isMuted.value = false;
 
     const senderId = Number(incomingCall.value.sender_id);
 
     try {
+      prepareRemoteAudio();
+      await ensureIceServers();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       localStream.value = stream;
+      startMicMonitor(stream);
       await acquireWakeLock();
-      setupPeerConnection(senderId, sendWsMessage);
+      setupPeerConnection(senderId, sendWsMessage, onSaveCallLog);
 
       stream.getTracks().forEach((track) => {
         peerConnection.value?.addTrack(track, stream);
@@ -286,6 +406,7 @@ export function useCall() {
         payload: { answer },
       });
 
+      callConnectionState.value = 'connecting';
       activeCall.value = {
         user_id: senderId,
         username: incomingCall.value.username,
@@ -299,7 +420,6 @@ export function useCall() {
 
       await dismissCallNotification();
       incomingCall.value = null;
-      startCallTimer();
     } catch (err) {
       console.error('Failed to accept call:', err);
       useToast().showToast('خطا در دسترسی به میکروفون', 'error');
@@ -312,6 +432,7 @@ export function useCall() {
     onSaveCallLog?: (otherUserId: number, text: string) => void
   ) {
     clearCallTimeouts();
+    stopMicMonitor();
     stopAllSounds();
     dismissCallNotification();
     pendingAutoAnswer.value = false;
@@ -335,6 +456,7 @@ export function useCall() {
     onSaveCallLog?: (otherUserId: number, text: string) => void;
   }) {
     clearCallTimeouts();
+    stopMicMonitor();
     stopAllSounds();
     releaseWakeLock();
     cleanupMediaSession();
@@ -373,10 +495,12 @@ export function useCall() {
     const remoteAudio = document.getElementById('remote-audio') as HTMLAudioElement;
     if (remoteAudio) {
       remoteAudio.srcObject = null;
+      remoteAudio.remove();
     }
 
     pendingIceCandidates.value = [];
     stopCallTimer();
+    callConnectionState.value = 'connecting';
     activeCall.value = null;
     outgoingCall.value = null;
     incomingCall.value = null;
@@ -389,10 +513,12 @@ export function useCall() {
   ) {
     if (!outgoingCall.value || !peerConnection.value) return;
     clearCallTimeouts();
+    stopMicMonitor();
     stopAllSounds();
     try {
       await peerConnection.value.setRemoteDescription(new RTCSessionDescription(answer));
       await flushPendingIceCandidates();
+      callConnectionState.value = 'connecting';
       activeCall.value = {
         user_id: Number(outgoingCall.value.receiver_id),
         username: outgoingCall.value.username,
@@ -400,7 +526,6 @@ export function useCall() {
         avatar_url: outgoingCall.value.avatarUrl,
       };
       outgoingCall.value = null;
-      startCallTimer();
       acquireWakeLock();
       setupMediaSession(activeCall.value.displayName || activeCall.value.username, () => {
         endCall({ isInitiator: true, sendWsMessage, onSaveCallLog });
@@ -419,7 +544,9 @@ export function useCall() {
     activeCall,
     pendingAutoAnswer,
     callDuration,
+    callConnectionState,
     isMuted,
+    isSpeaking,
     loadWebRTCConfig,
     startCall,
     acceptCall,

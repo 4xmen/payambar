@@ -10,6 +10,7 @@ import { useMessages } from './useMessages';
 import { useCall } from './useCall';
 import { useE2EE } from './useE2EE';
 import { useToast } from './useToast';
+import { playBusyTone } from '../services/sound';
 
 export interface AppWebSocketOptions {
   onIncomingMessageScroll?: () => void;
@@ -197,9 +198,17 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         call.outgoingCall.value &&
         Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id)
       ) {
-        const isBusy = data.payload?.reason === 'busy';
-        toast.showToast(isBusy ? 'کاربر در حال مکالمه است' : 'تماس رد شد');
+        const reason = data.payload?.reason;
         call.endCall({ isInitiator: false, sendWsMessage: sendWsJson });
+        if (reason === 'busy') {
+          playBusyTone();
+          toast.showToast('کاربر در حال مکالمه است');
+        } else if (reason === 'timeout') {
+          toast.showToast('پاسخی دریافت نشد');
+          options?.onSaveCallLog?.(Number(data.sender_id), 'تماس ناموفق');
+        } else {
+          toast.showToast('تماس رد شد');
+        }
       }
     } else if (data.type === 'call_hangup') {
       if (

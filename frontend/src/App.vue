@@ -5,6 +5,7 @@ import { API_URL, setUnauthorizedHandler } from './services/api';
 import { unreadIncomingIds } from './services/messages';
 import { findByUserId, markConversationRead } from './services/conversations';
 import { unsubscribePush } from './services/push';
+import { unlockAudio } from './services/sound';
 
 import { useAuth } from './composables/useAuth';
 import { useConversations } from './composables/useConversations';
@@ -97,7 +98,9 @@ const {
   incomingCall,
   outgoingCall,
   callDuration,
+  callConnectionState,
   isMuted,
+  isSpeaking,
 } = call;
 const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts } = ws;
 
@@ -818,6 +821,8 @@ function onLogout() {
 onMounted(async () => {
   setUnauthorizedHandler(onLogout);
   window.addEventListener('click', onGlobalClick);
+  window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+  window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
   window.addEventListener('popstate', handlePopState);
   document.addEventListener('visibilitychange', onVisibilityChange);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -861,9 +866,11 @@ onBeforeUnmount(() => {
           v-if="activeCall"
           :active-call="activeCall"
           :call-duration="callDuration"
+          :connection-state="callConnectionState"
           :chat-list-open="chatListOpen"
           :current-conversation-id="currentConversationId"
           :is-muted="isMuted"
+          :is-speaking="isSpeaking"
           @return-to-chat="returnToActiveCallChat"
           @hangup="onHangupCall"
           @toggle-mute="call.toggleMute"

@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type { ActiveCall } from '../../types';
+import type { CallConnectionState } from '../../composables/useCall';
 
 defineProps<{
   activeCall: ActiveCall;
   callDuration: string;
+  connectionState?: CallConnectionState;
   chatListOpen: boolean;
   currentConversationId: number | null;
   isMuted?: boolean;
+  isSpeaking?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -19,11 +22,13 @@ const emit = defineEmits<{
 <template>
   <div class="active-call-bar" role="status" @click="emit('return-to-chat')">
     <div class="active-call-info">
-      <span class="pulse-icon">●</span>
+      <span class="pulse-icon" :class="{ 'is-speaking': isSpeaking }">●</span>
       <span class="active-call-title">
         در حال مکالمه با {{ activeCall.displayName || activeCall.username }}
       </span>
       <span v-if="callDuration" class="call-timer-badge">{{ callDuration }}</span>
+      <span v-else-if="connectionState === 'reconnecting'" class="call-timer-badge">در حال اتصال مجدد...</span>
+      <span v-else-if="connectionState === 'connecting'" class="call-timer-badge">در حال اتصال...</span>
     </div>
     <div class="active-call-actions">
       <button

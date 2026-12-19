@@ -1497,6 +1497,12 @@ dialog.modal.modal-closing .modal-content {
     animation: pulse 1.5s infinite;
     font-size: 0.75rem;
     flex-shrink: 0;
+    transition: transform 0.12s ease, text-shadow 0.12s ease;
+}
+
+.pulse-icon.is-speaking {
+    transform: scale(1.35);
+    text-shadow: 0 0 8px var(--online);
 }
 
 @keyframes pulse {
