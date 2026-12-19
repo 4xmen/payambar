@@ -61,73 +61,6 @@ type InboundEvent struct {
 	Payload        map[string]interface{} `json:"payload,omitempty"`
 }
 
-func parseInboundEvent(v interface{}) *InboundEvent {
-	switch e := v.(type) {
-	case *InboundEvent:
-		return e
-	case InboundEvent:
-		return &e
-	case map[string]interface{}:
-		ev := &InboundEvent{}
-		if t, ok := e["type"].(string); ok {
-			ev.Type = t
-		}
-		if mid, ok := e["message_id"].(float64); ok {
-			ev.MessageID = int(mid)
-		} else if mid, ok := e["message_id"].(int); ok {
-			ev.MessageID = mid
-		}
-		if rid, ok := e["receiver_id"].(float64); ok {
-			ev.ReceiverID = int(rid)
-		} else if rid, ok := e["receiver_id"].(int); ok {
-			ev.ReceiverID = rid
-		}
-		if replyID, ok := e["reply_to_id"].(float64); ok {
-			ev.ReplyToID = int(replyID)
-		} else if replyID, ok := e["reply_to_id"].(int); ok {
-			ev.ReplyToID = replyID
-		}
-		if cmsg, ok := e["client_message_id"].(string); ok {
-			ev.ClientMsgID = cmsg
-		}
-		if cnt, ok := e["content"].(string); ok {
-			ev.Content = cnt
-		}
-		if enc, ok := e["encrypted"].(bool); ok {
-			ev.Encrypted = enc
-		}
-		if e2eev, ok := e["e2ee_v"].(float64); ok {
-			ev.E2EEVersion = int(e2eev)
-		} else if e2eev, ok := e["e2ee_v"].(int); ok {
-			ev.E2EEVersion = e2eev
-		}
-		if alg, ok := e["alg"].(string); ok {
-			ev.Algorithm = alg
-		}
-		if sdev, ok := e["sender_device_id"].(string); ok {
-			ev.SenderDeviceID = sdev
-		}
-		if kid, ok := e["key_id"].(string); ok {
-			ev.KeyID = kid
-		}
-		if iv, ok := e["iv"].(string); ok {
-			ev.IV = iv
-		}
-		if cipher, ok := e["ciphertext"].(string); ok {
-			ev.Ciphertext = cipher
-		}
-		if aad, ok := e["aad"].(string); ok {
-			ev.AAD = aad
-		}
-		if p, ok := e["payload"].(map[string]interface{}); ok {
-			ev.Payload = p
-		}
-		return ev
-	default:
-		return nil
-	}
-}
-
 type MessageEvent struct {
 	Type           string                   `json:"type"` // "message", "status_update", "reaction_update"
 	MessageID      int                      `json:"message_id,omitempty"`
@@ -190,7 +123,15 @@ func (h *Hub) Stop() {
 
 // SetPushNotifier sets the push notifier on the hub.
 func (h *Hub) SetPushNotifier(pn PushNotifier) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.pushNotifier = pn
+}
+
+func (h *Hub) getPushNotifier() PushNotifier {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.pushNotifier
 }
 
 // IsUserOnline checks if a user is currently connected
@@ -364,11 +305,10 @@ func (h *Hub) broadcast_message(message interface{}) {
 			}
 			h.mu.RUnlock()
 
-			if !receiverOnline && h.pushNotifier != nil {
+			if pn := h.getPushNotifier(); !receiverOnline && pn != nil {
 				// Receiver is offline — fetch sender username and send push notification asynchronously
 				receiverID := msg.ReceiverID
 				senderID := msg.SenderID
-				pn := h.pushNotifier
 				dbConn := h.db
 				go func(rID, sID int) {
 					var senderUsername string
@@ -410,9 +350,15 @@ func (h *Hub) broadcast_message(message interface{}) {
 
 			if msg.Type == "call_offer" {
 				if !receiverOnline {
+					now := time.Now()
+					for uid, p := range h.pendingCalls {
+						if now.Sub(p.CreatedAt) >= 45*time.Second {
+							delete(h.pendingCalls, uid)
+						}
+					}
 					h.pendingCalls[msg.ReceiverID] = &PendingCall{
 						Event:     msg,
-						CreatedAt: time.Now(),
+						CreatedAt: now,
 					}
 				}
 			} else if msg.Type == "call_hangup" || msg.Type == "call_reject" {
@@ -422,10 +368,9 @@ func (h *Hub) broadcast_message(message interface{}) {
 			h.mu.Unlock()
 
 			// If receiver is offline and it's a call offer, send incoming call push notification asynchronously
-			if msg.Type == "call_offer" && !receiverOnline && h.pushNotifier != nil {
+			if pn := h.getPushNotifier(); msg.Type == "call_offer" && !receiverOnline && pn != nil {
 				receiverID := msg.ReceiverID
 				senderID := msg.SenderID
-				pn := h.pushNotifier
 				dbConn := h.db
 				go func(rID, sID int) {
 					var senderUsername string
@@ -517,8 +462,7 @@ func (c *Client) readPump() {
 	}
 }
 
-func (c *Client) handleMessageEvent(rawEvent interface{}) {
-	event := parseInboundEvent(rawEvent)
+func (c *Client) handleMessageEvent(event *InboundEvent) {
 	if event == nil || event.ReceiverID <= 0 || event.ReceiverID == c.userID {
 		return
 	}
@@ -624,8 +568,7 @@ func (c *Client) handleMessageEvent(rawEvent interface{}) {
 	c.hub.enqueueBroadcast(msg)
 }
 
-func (c *Client) handleSignalingEvent(rawEvent interface{}) {
-	event := parseInboundEvent(rawEvent)
+func (c *Client) handleSignalingEvent(event *InboundEvent) {
 	if event == nil || event.ReceiverID <= 0 || event.ReceiverID == c.userID {
 		return
 	}
@@ -640,8 +583,7 @@ func (c *Client) handleSignalingEvent(rawEvent interface{}) {
 	c.hub.enqueueBroadcast(msg)
 }
 
-func (c *Client) handleMarkDelivered(rawEvent interface{}) {
-	event := parseInboundEvent(rawEvent)
+func (c *Client) handleMarkDelivered(event *InboundEvent) {
 	if event == nil || event.MessageID <= 0 {
 		return
 	}
@@ -674,8 +616,7 @@ func (c *Client) handleMarkDelivered(rawEvent interface{}) {
 	c.hub.enqueueBroadcast(msg)
 }
 
-func (c *Client) handleMarkRead(rawEvent interface{}) {
-	event := parseInboundEvent(rawEvent)
+func (c *Client) handleMarkRead(event *InboundEvent) {
 	if event == nil || event.MessageID <= 0 {
 		return
 	}

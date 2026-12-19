@@ -40,14 +40,15 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	userID, err := h.authSvc.RegisterContext(c.Request.Context(), req.Username, req.Password)
+	username := strings.TrimSpace(req.Username)
+	userID, err := h.authSvc.RegisterContext(c.Request.Context(), username, req.Password)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": __(err.Error())})
 		return
 	}
 
 	// Generate token
-	token, err := h.authSvc.GenerateToken(userID, req.Username)
+	token, err := h.authSvc.GenerateToken(userID, username)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to generate token")})
 		return
@@ -56,7 +57,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, AuthResponse{
 		Token:    token,
 		UserID:   userID,
-		Username: req.Username,
+		Username: username,
 	})
 }
 
@@ -68,7 +69,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	token, userID, err := h.authSvc.LoginContext(c.Request.Context(), req.Username, req.Password)
+	username := strings.TrimSpace(req.Username)
+	token, userID, err := h.authSvc.LoginContext(c.Request.Context(), username, req.Password)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": __(err.Error())})
 		return
@@ -77,7 +79,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	c.JSON(http.StatusOK, AuthResponse{
 		Token:    token,
 		UserID:   userID,
-		Username: req.Username,
+		Username: username,
 	})
 }
 

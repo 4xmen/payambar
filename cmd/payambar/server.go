@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -98,7 +97,9 @@ func RunServer(cfg *config.Config) error {
 			host = cfg.TurnListenAddress
 		}
 		if host == "0.0.0.0" || host == "::" || host == "" {
-			host = firstLocalIPv4()
+			if ip, err := turnserver.FirstNonLoopbackIPv4(); err == nil {
+				host = ip.String()
+			}
 		}
 		if host != "" {
 			turnServerURL = fmt.Sprintf("turn:%s:%d", host, cfg.TurnListenPort)
@@ -238,40 +239,6 @@ func RunServer(cfg *config.Config) error {
 	}
 
 	return nil
-}
-
-func firstLocalIPv4() string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			var ip net.IP
-			switch v := addr.(type) {
-			case *net.IPNet:
-				ip = v.IP
-			case *net.IPAddr:
-				ip = v.IP
-			}
-			if ip == nil || ip.IsLoopback() {
-				continue
-			}
-			if v4 := ip.To4(); v4 != nil {
-				return v4.String()
-			}
-		}
-	}
-
-	return ""
 }
 
 func serveStatics(router *gin.Engine) {

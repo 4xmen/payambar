@@ -79,16 +79,6 @@ export function updateLastMessageAt(
   return true;
 }
 
-export function bumpUnreadCount(
-  conversations: Conversation[],
-  userId: number
-): boolean {
-  const idx = conversations.findIndex((c) => Number(c.user_id) === Number(userId));
-  if (idx === -1) return false;
-  conversations[idx].unread_count = (conversations[idx].unread_count || 0) + 1;
-  return true;
-}
-
 export function clearUnreadCount(
   conversations: Conversation[],
   userId: number

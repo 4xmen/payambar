@@ -325,10 +325,10 @@ func TestMessageSaveToDatabase(t *testing.T) {
 	}
 
 	// Simulate handling a message event
-	event := map[string]interface{}{
-		"type":        "message",
-		"receiver_id": float64(2),
-		"content":     "Test message",
+	event := &InboundEvent{
+		Type:       "message",
+		ReceiverID: 2,
+		Content:    "Test message",
 	}
 
 	client.handleMessageEvent(event)
@@ -366,17 +366,17 @@ func TestHandleEncryptedMessageEvent(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	client := &Client{userID: 1, hub: hub, send: make(chan interface{}, 256)}
-	event := map[string]interface{}{
-		"type":             "message",
-		"receiver_id":      float64(2),
-		"encrypted":        true,
-		"e2ee_v":           float64(1),
-		"alg":              "AES-256-GCM",
-		"sender_device_id": "web-device-1",
-		"key_id":           "k-1",
-		"iv":               "iv-b64",
-		"ciphertext":       "cipher-b64",
-		"aad":              "aad-b64",
+	event := &InboundEvent{
+		Type:           "message",
+		ReceiverID:     2,
+		Encrypted:      true,
+		E2EEVersion:    1,
+		Algorithm:      "AES-256-GCM",
+		SenderDeviceID: "web-device-1",
+		KeyID:          "k-1",
+		IV:             "iv-b64",
+		Ciphertext:     "cipher-b64",
+		AAD:            "aad-b64",
 	}
 
 	client.handleMessageEvent(event)
@@ -422,9 +422,9 @@ func TestMarkDelivered(t *testing.T) {
 		send:   make(chan interface{}, 256),
 	}
 
-	event := map[string]interface{}{
-		"type":       "mark_delivered",
-		"message_id": float64(msgID),
+	event := &InboundEvent{
+		Type:      "mark_delivered",
+		MessageID: int(msgID),
 	}
 
 	client.handleMarkDelivered(event)
@@ -468,9 +468,9 @@ func TestMarkRead(t *testing.T) {
 		send:   make(chan interface{}, 256),
 	}
 
-	event := map[string]interface{}{
-		"type":       "mark_read",
-		"message_id": float64(msgID),
+	event := &InboundEvent{
+		Type:      "mark_read",
+		MessageID: int(msgID),
 	}
 
 	client.handleMarkRead(event)
@@ -503,27 +503,27 @@ func TestInvalidMessageEvent(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		event map[string]interface{}
+		event *InboundEvent
 	}{
 		{
 			name:  "missing receiver_id",
-			event: map[string]interface{}{"type": "message", "content": "test"},
+			event: &InboundEvent{Type: "message", Content: "test"},
 		},
 		{
 			name:  "missing content",
-			event: map[string]interface{}{"type": "message", "receiver_id": float64(2)},
+			event: &InboundEvent{Type: "message", ReceiverID: 2},
 		},
 		{
 			name:  "empty content",
-			event: map[string]interface{}{"type": "message", "receiver_id": float64(2), "content": ""},
+			event: &InboundEvent{Type: "message", ReceiverID: 2, Content: ""},
 		},
 		{
 			name:  "self message",
-			event: map[string]interface{}{"type": "message", "receiver_id": float64(1), "content": "test"},
+			event: &InboundEvent{Type: "message", ReceiverID: 1, Content: "test"},
 		},
 		{
 			name:  "unknown receiver",
-			event: map[string]interface{}{"type": "message", "receiver_id": float64(999), "content": "test"},
+			event: &InboundEvent{Type: "message", ReceiverID: 999, Content: "test"},
 		},
 	}
 
@@ -604,10 +604,10 @@ func TestSignalingForwarding(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	// Simulate a call_offer from user 1 to user 2
-	offerEvent := map[string]interface{}{
-		"type":        "call_offer",
-		"receiver_id": float64(2),
-		"payload": map[string]interface{}{
+	offerEvent := &InboundEvent{
+		Type:       "call_offer",
+		ReceiverID: 2,
+		Payload: map[string]interface{}{
 			"offer": "test-sdp-offer",
 		},
 	}
@@ -668,9 +668,9 @@ func TestCallRingingSignaling(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	// Simulate call_ringing from user 2 to user 1
-	ringingEvent := map[string]interface{}{
-		"type":        "call_ringing",
-		"receiver_id": float64(1),
+	ringingEvent := &InboundEvent{
+		Type:       "call_ringing",
+		ReceiverID: 1,
 	}
 
 	client2.handleSignalingEvent(ringingEvent)
@@ -794,11 +794,11 @@ func TestMessageReplyValidation(t *testing.T) {
 	}
 	originalID, _ := result.LastInsertId()
 
-	client.handleMessageEvent(map[string]interface{}{
-		"type":        "message",
-		"receiver_id": float64(2),
-		"content":     "reply text",
-		"reply_to_id": float64(originalID),
+	client.handleMessageEvent(&InboundEvent{
+		Type:       "message",
+		ReceiverID: 2,
+		Content:    "reply text",
+		ReplyToID:  int(originalID),
 	})
 
 	var storedReply sql.NullInt64
@@ -814,11 +814,11 @@ func TestMessageReplyValidation(t *testing.T) {
 	otherResult, _ := db.Exec(`INSERT INTO messages (sender_id, receiver_id, content, status) VALUES (3, 1, 'other chat', 'sent')`)
 	otherID, _ := otherResult.LastInsertId()
 
-	client.handleMessageEvent(map[string]interface{}{
-		"type":        "message",
-		"receiver_id": float64(2),
-		"content":     "invalid reply",
-		"reply_to_id": float64(otherID),
+	client.handleMessageEvent(&InboundEvent{
+		Type:       "message",
+		ReceiverID: 2,
+		Content:    "invalid reply",
+		ReplyToID:  int(otherID),
 	})
 
 	if err := db.QueryRow("SELECT reply_to_id FROM messages WHERE content = 'invalid reply'").Scan(&storedReply); err != nil {

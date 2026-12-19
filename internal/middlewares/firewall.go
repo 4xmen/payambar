@@ -64,7 +64,9 @@ func isBlocked(ip string) bool {
 	}
 	if time.Now().After(exp) {
 		mu.Lock()
-		delete(blockedIPs, ip)
+		if currentExp, ok := blockedIPs[ip]; ok && time.Now().After(currentExp) {
+			delete(blockedIPs, ip)
+		}
 		mu.Unlock()
 		return false
 	}

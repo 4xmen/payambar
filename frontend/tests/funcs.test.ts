@@ -103,72 +103,6 @@ describe('PayambarFuncs', () => {
     });
   });
 
-  describe('addMessageToConversation', () => {
-    it('creates bucket if needed and pushes message', () => {
-      const messages: Record<number, any[]> = {};
-      PayambarFuncs.addMessageToConversation(messages, 5, {
-        id: 1,
-        sender_id: 1,
-        receiver_id: 5,
-        content: 'hi',
-        status: 'sent',
-        created_at: '2026-01-01',
-      });
-      expect(messages[5]).toHaveLength(1);
-      expect(messages[5][0].content).toBe('hi');
-    });
-  });
-
-  describe('replaceMessageByClientId', () => {
-    it('replaces client message with server id and status', () => {
-      const messages = {
-        2: [
-          {
-            id: null,
-            client_message_id: 'client-123',
-            sender_id: 1,
-            receiver_id: 2,
-            content: 'hi',
-            status: 'sent',
-            created_at: '',
-          },
-        ],
-      };
-      const ok = PayambarFuncs.replaceMessageByClientId(messages, 2, 'client-123', {
-        message_id: 50,
-        status: 'delivered',
-      });
-      expect(ok).toBe(true);
-      expect(messages[2][0].id).toBe(50);
-      expect(messages[2][0].status).toBe('delivered');
-    });
-  });
-
-  describe('formatStatus', () => {
-    it('maps status correctly', () => {
-      expect(PayambarFuncs.formatStatus({ status: 'read' })).toBe('✓✓');
-      expect(PayambarFuncs.formatStatus({ status: 'delivered' })).toBe('✓');
-      expect(PayambarFuncs.formatStatus({ status: 'sent' })).toBe('✓');
-      expect(PayambarFuncs.formatStatus(null)).toBe('');
-    });
-  });
-
-  describe('formatDate', () => {
-    it('returns empty string for zero/invalid values', () => {
-      expect(PayambarFuncs.formatDate('')).toBe('');
-      expect(PayambarFuncs.formatDate('0001-01-01T00:00:00Z')).toBe('');
-      expect(PayambarFuncs.formatDate('not-a-date')).toBe('');
-      expect(PayambarFuncs.formatDate('1990-01-01T00:00:00Z')).toBe('');
-    });
-
-    it('returns relative Persian format for valid recent timestamps', () => {
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-      const formatted = PayambarFuncs.formatDate(fiveMinutesAgo);
-      expect(typeof formatted).toBe('string');
-      expect(formatted.length).toBeGreaterThan(0);
-    });
-  });
-
   describe('formatTime and toPersianDigits', () => {
     it('converts ascii digits to Persian digits', () => {
       expect(PayambarFuncs.toPersianDigits('12:34')).toBe('۱۲:۳۴');
@@ -265,17 +199,7 @@ describe('PayambarFuncs', () => {
     });
   });
 
-  describe('sortConversations and in-place sort', () => {
-    it('sorts conversations by latest timestamp descending', () => {
-      const convs = [
-        { id: 1, user_id: 1, username: 'u1', last_message_at: '2026-01-01T10:00:00Z' },
-        { id: 2, user_id: 2, username: 'u2', last_message_at: '2026-01-02T10:00:00Z' },
-      ];
-      const sorted = PayambarFuncs.sortConversations(convs);
-      expect(sorted[0].user_id).toBe(2);
-      expect(sorted[1].user_id).toBe(1);
-    });
-
+  describe('sortConversationsInPlace', () => {
     it('sorts in place', () => {
       const convs = [
         { id: 1, user_id: 1, username: 'u1', last_message_at: '2026-01-01T10:00:00Z' },

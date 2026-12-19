@@ -5,6 +5,7 @@ import AppearanceTab from './tabs/AppearanceTab.vue';
 import NotificationsTab from './tabs/NotificationsTab.vue';
 import AccountTab from './tabs/AccountTab.vue';
 import AboutTab from './tabs/AboutTab.vue';
+import { useDialog } from '../../composables/useDialog';
 
 const props = defineProps<{
   appVersion?: string;
@@ -19,14 +20,11 @@ const emit = defineEmits<{
 const dialogRef = ref<HTMLDialogElement | null>(null);
 const profileTabRef = ref<InstanceType<typeof ProfileTab> | null>(null);
 const activeTab = ref<'profile' | 'appearance' | 'notifications' | 'account' | 'about'>('profile');
-const isClosing = ref(false);
+const { isClosing, openDialog, closeDialog: closeModal } = useDialog(dialogRef, () => emit('close'));
 
 onMounted(() => {
-  if (props.isOpen && dialogRef.value && !dialogRef.value.open) {
-    if (typeof dialogRef.value.showModal === 'function') {
-      dialogRef.value.showModal();
-    }
-    dialogRef.value.setAttribute('open', '');
+  if (props.isOpen) {
+    openDialog();
   }
 });
 
@@ -34,50 +32,12 @@ watch(
   () => props.isOpen,
   (open) => {
     if (open) {
-      isClosing.value = false;
-      if (dialogRef.value && !dialogRef.value.open) {
-        if (typeof dialogRef.value.showModal === 'function') {
-          dialogRef.value.showModal();
-        }
-        dialogRef.value.setAttribute('open', '');
-      }
+      openDialog();
     } else {
       closeModal();
     }
   }
 );
-
-function closeModal() {
-  if (dialogRef.value?.open || dialogRef.value?.hasAttribute('open')) {
-    const supportsAllowDiscrete =
-      typeof window !== 'undefined' &&
-      window.CSS &&
-      typeof window.CSS.supports === 'function' &&
-      window.CSS.supports('transition-behavior', 'allow-discrete');
-
-    if (supportsAllowDiscrete) {
-      if (typeof dialogRef.value.close === 'function') {
-        dialogRef.value.close();
-      } else {
-        dialogRef.value.removeAttribute('open');
-      }
-    } else {
-      if (isClosing.value) return;
-      isClosing.value = true;
-      setTimeout(() => {
-        if (dialogRef.value) {
-          if (typeof dialogRef.value.close === 'function') {
-            dialogRef.value.close();
-          }
-          dialogRef.value.removeAttribute('open');
-        }
-        isClosing.value = false;
-      }, 200);
-    }
-  } else {
-    emit('close');
-  }
-}
 
 const tabOrder = ['profile', 'appearance', 'notifications', 'account', 'about'] as const;
 

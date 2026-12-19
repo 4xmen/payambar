@@ -17,6 +17,7 @@ type Notifier struct {
 	db              *sql.DB
 	vapidPublicKey  string
 	vapidPrivateKey string
+	httpClient      *http.Client
 	lastMessagePush map[string]time.Time
 	mu              sync.Mutex
 }
@@ -37,6 +38,7 @@ func NewNotifier(db *sql.DB, vapidPublicKey, vapidPrivateKey string) *Notifier {
 		db:              db,
 		vapidPublicKey:  vapidPublicKey,
 		vapidPrivateKey: vapidPrivateKey,
+		httpClient:      &http.Client{Timeout: 10 * time.Second},
 		lastMessagePush: make(map[string]time.Time),
 	}
 }
@@ -152,8 +154,9 @@ func (n *Notifier) sendToSubscriptionWithOptions(sub Subscription, data []byte, 
 		},
 	}
 
-	httpClient := &http.Client{
-		Timeout: 10 * time.Second,
+	httpClient := n.httpClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
 
 	resp, err := webpush.SendNotification(data, s, &webpush.Options{

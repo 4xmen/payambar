@@ -51,7 +51,7 @@ export async function dismissCallNotification(): Promise<void> {
       const reg = await navigator.serviceWorker.ready;
       const notifications = await reg.getNotifications();
       notifications.forEach((n) => {
-        if (n.tag?.startsWith('incoming-call')) {
+        if (n.tag?.startsWith('call-') || n.tag?.startsWith('incoming-call')) {
           n.close();
         }
       });

@@ -278,29 +278,9 @@ function reconcileConversations(
 
   function openConversationMenu(event: MouseEvent, conv: Conversation) {
     const targetRect = (event.currentTarget as HTMLElement)?.getBoundingClientRect();
-    const padding = 12;
-    const menuWidth = 160;
-    const menuHeight = 56;
-
-    let x = targetRect ? targetRect.left : event.clientX || 0;
-    let y = targetRect ? targetRect.bottom : event.clientY || 0;
-
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
-
-    if (x + menuWidth + padding > viewportWidth) {
-      x = viewportWidth - menuWidth - padding;
-    }
-    if (x < padding) x = padding;
-
-    if (y + menuHeight + padding > viewportHeight) {
-      y = targetRect ? targetRect.top - menuHeight : viewportHeight - menuHeight - padding;
-    }
-    if (y < padding) y = padding;
-
     conversationMenu.show = true;
-    conversationMenu.x = x;
-    conversationMenu.y = y;
+    conversationMenu.x = targetRect ? targetRect.left : event.clientX || 0;
+    conversationMenu.y = targetRect ? targetRect.bottom : event.clientY || 0;
     conversationMenu.conversation = conv;
   }
 

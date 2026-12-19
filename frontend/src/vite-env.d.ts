@@ -9,10 +9,4 @@ declare module '*.vue' {
 interface Window {
   API_URL?: string;
   WS_URL?: string;
-  PayambarAuth?: any;
-  PayambarConversations?: any;
-  PayambarE2EE?: any;
-  PayambarFuncs?: any;
-  PayambarMessages?: any;
-  PayambarWs?: any;
 }

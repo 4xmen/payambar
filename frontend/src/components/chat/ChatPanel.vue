@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import type { Conversation, Message, PullToRefreshState } from '../../types';
 import ChatHeader from './ChatHeader.vue';
 import MessagesContainer from './MessagesContainer.vue';
@@ -64,16 +64,22 @@ function closeImagePreview() {
   previewImageUrl.value = null;
 }
 
+function onPreviewKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    closeImagePreview();
+  }
+}
+
 watch(previewImageUrl, (newVal) => {
   if (newVal) {
-    const onKeydown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        closeImagePreview();
-        window.removeEventListener('keydown', onKeydown);
-      }
-    };
-    window.addEventListener('keydown', onKeydown);
+    window.addEventListener('keydown', onPreviewKeydown);
+  } else {
+    window.removeEventListener('keydown', onPreviewKeydown);
   }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onPreviewKeydown);
 });
 
 function scrollToBottom() {
@@ -120,7 +126,12 @@ watch(
 watch(
   () => props.messages.length,
   (newLen, oldLen) => {
-    if (showScrollBottom.value && newLen > oldLen) {
+    if (
+      showScrollBottom.value &&
+      !props.loadingOlderMessages &&
+      !props.loadingMessages &&
+      newLen > oldLen
+    ) {
       unreadBelowCount.value += (newLen - oldLen);
     }
   }

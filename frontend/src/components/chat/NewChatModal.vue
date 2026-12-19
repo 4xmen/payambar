@@ -2,6 +2,7 @@
 import { nextTick, ref, watch, onMounted } from 'vue';
 import type { SearchUser } from '../../types';
 import { API_URL, authHeaders } from '../../services/api';
+import { useDialog } from '../../composables/useDialog';
 import UserSearchItem from './UserSearchItem.vue';
 
 const props = defineProps<{
@@ -24,14 +25,11 @@ let searchTimeout: any = null;
 
 const DEBOUNCE_MS = 350;
 const MIN_QUERY = 3;
-const isClosing = ref(false);
+const { isClosing, openDialog, closeDialog: closeModal } = useDialog(dialogRef, () => emit('close'));
 
 onMounted(() => {
-  if (props.isOpen && dialogRef.value && !dialogRef.value.open) {
-    if (typeof dialogRef.value.showModal === 'function') {
-      dialogRef.value.showModal();
-    }
-    dialogRef.value.setAttribute('open', '');
+  if (props.isOpen) {
+    openDialog();
     nextTick(() => {
       searchInputRef.value?.focus();
     });
@@ -42,17 +40,11 @@ watch(
   () => props.isOpen,
   (open) => {
     if (open) {
-      isClosing.value = false;
       searchQuery.value = '';
       searchResults.value = [];
       searchError.value = '';
       searchLoading.value = false;
-      if (dialogRef.value && !dialogRef.value.open) {
-        if (typeof dialogRef.value.showModal === 'function') {
-          dialogRef.value.showModal();
-        }
-        dialogRef.value.setAttribute('open', '');
-      }
+      openDialog();
       nextTick(() => {
         searchInputRef.value?.focus();
       });
@@ -65,38 +57,6 @@ watch(
     }
   }
 );
-
-function closeModal() {
-  if (dialogRef.value?.open || dialogRef.value?.hasAttribute('open')) {
-    const supportsAllowDiscrete =
-      typeof window !== 'undefined' &&
-      window.CSS &&
-      typeof window.CSS.supports === 'function' &&
-      window.CSS.supports('transition-behavior', 'allow-discrete');
-
-    if (supportsAllowDiscrete) {
-      if (typeof dialogRef.value.close === 'function') {
-        dialogRef.value.close();
-      } else {
-        dialogRef.value.removeAttribute('open');
-      }
-    } else {
-      if (isClosing.value) return;
-      isClosing.value = true;
-      setTimeout(() => {
-        if (dialogRef.value) {
-          if (typeof dialogRef.value.close === 'function') {
-            dialogRef.value.close();
-          }
-          dialogRef.value.removeAttribute('open');
-        }
-        isClosing.value = false;
-      }, 200);
-    }
-  } else {
-    emit('close');
-  }
-}
 
 function handleNativeClose() {
   emit('close');

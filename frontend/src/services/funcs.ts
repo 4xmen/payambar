@@ -69,38 +69,6 @@ function statusRank(status: string | null | undefined): number {
   }
 }
 
-export function addMessageToConversation(
-  messages: Record<number, Message[]>,
-  convUserId: number,
-  message: Message
-): void {
-  if (!messages[convUserId]) {
-    messages[convUserId] = [];
-  }
-  messages[convUserId].push(message);
-}
-
-export function replaceMessageByClientId(
-  messages: Record<number, Message[]>,
-  convUserId: number,
-  clientMessageId: string,
-  serverMessage: { message_id: number; status: string }
-): boolean {
-  if (!messages[convUserId]) return false;
-  const idx = messages[convUserId].findIndex(
-    (m) => m.client_message_id === clientMessageId
-  );
-  if (idx >= 0) {
-    messages[convUserId][idx] = {
-      ...messages[convUserId][idx],
-      id: serverMessage.message_id,
-      status: serverMessage.status,
-    };
-    return true;
-  }
-  return false;
-}
-
 function startOfDay(d: Date): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
@@ -128,64 +96,6 @@ export function formatDayLabel(value: string | null | undefined): string {
   } catch {
     return d.toLocaleDateString();
   }
-}
-
-/**
- * Relative Persian time formatting.
- */
-export function formatDate(value: string | null | undefined): string {
-  if (!value) return '';
-  try {
-    if (value === '0001-01-01T00:00:00Z' || value.startsWith('0001-01-01')) {
-      return '';
-    }
-
-    const date = new Date(value);
-    if (isNaN(date.getTime())) return '';
-    if (date.getFullYear() < 2000) return '';
-
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-
-    if (diffMs < 0 || diffMs > 10 * 365 * 24 * 60 * 60 * 1000) {
-      return '';
-    }
-
-    const diffSeconds = Math.floor(diffMs / 1000);
-    const diffMinutes = Math.floor(diffSeconds / 60);
-    const diffHours = Math.floor(diffMinutes / 60);
-    const diffDays = Math.floor(diffHours / 24);
-    const diffWeeks = Math.floor(diffDays / 7);
-    const diffMonths = Math.floor(diffDays / 30);
-    const diffYears = Math.floor(diffDays / 365);
-
-    const rtf = new Intl.RelativeTimeFormat('fa', { numeric: 'auto' });
-
-    if (diffSeconds < 60) {
-      return rtf.format(-diffSeconds, 'second');
-    } else if (diffMinutes < 60) {
-      return rtf.format(-diffMinutes, 'minute');
-    } else if (diffHours < 24) {
-      return rtf.format(-diffHours, 'hour');
-    } else if (diffDays < 7) {
-      return rtf.format(-diffDays, 'day');
-    } else if (diffWeeks < 4) {
-      return rtf.format(-diffWeeks, 'week');
-    } else if (diffMonths < 12) {
-      return rtf.format(-diffMonths, 'month');
-    } else {
-      return rtf.format(-diffYears, 'year');
-    }
-  } catch {
-    return '';
-  }
-}
-
-export function formatStatus(msg: { status?: string } | null | undefined): string {
-  if (!msg) return '';
-  if (msg.status === 'read') return '✓✓';
-  if (msg.status === 'delivered' || msg.status === 'sent') return '✓';
-  return '';
 }
 
 const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
@@ -342,14 +252,6 @@ export function isEmojiOnly(text: string | null | undefined): boolean {
   }
 }
 
-export function formatFileSize(bytes: number | null | undefined): string {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function fileExtension(name: string | null | undefined): string {
   const m = /\.([a-z0-9]{1,5})$/i.exec(name || '');
   return m ? m[1].toUpperCase() : 'FILE';
@@ -391,17 +293,6 @@ export function getConversationLastTimestamp(
     if (ts > localMax) localMax = ts;
   }
   return Math.max(fromConversation, localMax);
-}
-
-export function sortConversations(
-  conversations: Conversation[],
-  messagesByUser?: Record<number, Message[]>
-): Conversation[] {
-  return [...conversations].sort(
-    (a, b) =>
-      getConversationLastTimestamp(b, messagesByUser) -
-      getConversationLastTimestamp(a, messagesByUser)
-  );
 }
 
 export function sortConversationsInPlace(

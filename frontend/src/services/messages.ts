@@ -7,19 +7,17 @@ export interface FetchMessagesParams {
   userId: number;
   limit?: number;
   offset?: number;
-  beforeId?: number;
 }
 
 export async function fetchMessages(
   apiUrl: string,
   token: string,
-  { userId, limit = DEFAULT_PAGE_SIZE, offset, beforeId }: FetchMessagesParams,
+  { userId, limit = DEFAULT_PAGE_SIZE, offset }: FetchMessagesParams,
   fetchFn?: typeof fetch
 ): Promise<Response> {
   const doFetch = fetchFn || fetch;
   let url = `${apiUrl}/messages?user_id=${userId}&limit=${limit}`;
   if (offset != null) url += `&offset=${offset}`;
-  if (beforeId != null) url += `&before_id=${beforeId}`;
   return doFetch(url, { headers: authHeaders(token) });
 }
 

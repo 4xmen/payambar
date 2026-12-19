@@ -142,14 +142,14 @@ func resolveRelayIP(externalIP string) (net.IP, error) {
 		return ip, nil
 	}
 
-	ip, err := firstNonLoopbackIPv4()
+	ip, err := FirstNonLoopbackIPv4()
 	if err != nil {
 		return nil, fmt.Errorf("TURN_EXTERNAL_IP is required for production deployments behind NAT: %w", err)
 	}
 	return ip, nil
 }
 
-func firstNonLoopbackIPv4() (net.IP, error) {
+func FirstNonLoopbackIPv4() (net.IP, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil, err

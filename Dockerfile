@@ -9,7 +9,7 @@ ARG VERSION=dev
 RUN apk add --no-cache make build-base sqlite-dev nodejs npm && cd frontend && npm ci && cd .. && make build-frontend
 
 # Build backend with embedded frontend
-RUN CGO_ENABLED=1 GOOS=linux go build -a -installsuffix cgo -ldflags "-X main.Version=${VERSION}" -o bin/payambar ./cmd/payambar
+RUN CGO_ENABLED=1 GOOS=linux go build -a -installsuffix cgo -ldflags "-X main.Version=${VERSION}" -tags=nomsgpack -o bin/payambar ./cmd/payambar
 
 # Final stage
 FROM alpine:latest
@@ -27,7 +27,7 @@ RUN chmod +x docker-entrypoint.sh
 RUN mkdir -p /data
 
 # Payambar port (configurable via PORT env var, default 8080)
-EXPOSE 8080 8082
+EXPOSE 8080
 # TURN/STUN ports
 EXPOSE 3478 3478/udp
 # TURN relay ports (UDP range)

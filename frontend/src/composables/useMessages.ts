@@ -5,6 +5,7 @@ import { useToast } from './useToast';
 import {
   buildOfflineFileMessage,
   buildOptimisticTextMessage,
+  clearMessageReplyReferences,
   deleteMessage as deleteMessageApi,
   fetchMessages,
   hasMoreMessages as hasMoreHelper,
@@ -192,7 +193,12 @@ export function useMessages() {
         headers: authHeaders(token),
         body: formData,
       });
-      if (!res.ok) throw new Error('Upload failed');
+      if (!res.ok) {
+        if (res.status === 401) {
+          handleUnauthorized();
+        }
+        throw new Error('Upload failed');
+      }
       const data = await res.json();
       const messageID = Number(data.message_id);
 
@@ -365,6 +371,7 @@ export function useMessages() {
     const res = await deleteMessageApi(API_URL, token, messageId);
     if (!res.ok) throw new Error('Delete failed');
     removeMessageByIdHelper(messages, convUserId, messageId);
+    clearMessageReplyReferences(messages, messageId);
     if (replyingTo.value?.id === messageId) {
       replyingTo.value = null;
     }
@@ -396,31 +403,11 @@ export function useMessages() {
     updateMessageReactions(messages, messageId, data.reactions || []);
   }
 
-  function openMessageContextMenu(event: MouseEvent, msg: Message, myUserId: number | null) {
+  function openMessageContextMenu(event: MouseEvent, msg: Message) {
     const targetRect = (event.currentTarget as HTMLElement)?.getBoundingClientRect();
-    const padding = 12;
-    const menuWidth = 216;
-    const menuHeight = Number(msg.sender_id) === Number(myUserId) ? 260 : 210;
-
-    let x = targetRect ? targetRect.left : event.clientX || 0;
-    let y = targetRect ? targetRect.bottom : event.clientY || 0;
-
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
-
-    if (x + menuWidth + padding > viewportWidth) {
-      x = viewportWidth - menuWidth - padding;
-    }
-    if (x < padding) x = padding;
-
-    if (y + menuHeight + padding > viewportHeight) {
-      y = targetRect ? targetRect.top - menuHeight : viewportHeight - menuHeight - padding;
-    }
-    if (y < padding) y = padding;
-
     messageContextMenu.show = true;
-    messageContextMenu.x = x;
-    messageContextMenu.y = y;
+    messageContextMenu.x = targetRect ? targetRect.left : event.clientX || 0;
+    messageContextMenu.y = targetRect ? targetRect.bottom : event.clientY || 0;
     messageContextMenu.message = msg;
   }
 

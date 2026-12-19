@@ -245,7 +245,7 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 		FROM messages m
 		LEFT JOIN files f ON f.message_id = m.id
 		WHERE (m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?)
-		ORDER BY m.created_at DESC
+		ORDER BY m.created_at DESC, m.id DESC
 		LIMIT ? OFFSET ?
 	`, currentUserID, otherUserID, otherUserID, currentUserID, limit, offset)
 
@@ -425,23 +425,25 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 		`SELECT id, username, display_name, avatar_url FROM users WHERE id IN (`+placeholders+`)`,
 		args...,
 	)
-	if err == nil {
-		defer userRows.Close()
-		for userRows.Next() {
-			var id int
-			var info struct {
-				username    string
-				displayName sql.NullString
-				avatarURL   sql.NullString
-			}
-			if err := userRows.Scan(&id, &info.username, &info.displayName, &info.avatarURL); err == nil {
-				userInfoMap[id] = info
-			}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
+		return
+	}
+	defer userRows.Close()
+	for userRows.Next() {
+		var id int
+		var info struct {
+			username    string
+			displayName sql.NullString
+			avatarURL   sql.NullString
 		}
-		if err := userRows.Err(); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
-			return
+		if err := userRows.Scan(&id, &info.username, &info.displayName, &info.avatarURL); err == nil {
+			userInfoMap[id] = info
 		}
+	}
+	if err := userRows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
+		return
 	}
 
 	// Step 3: Batch load unread counts for all conversations
@@ -452,18 +454,20 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 		`SELECT sender_id, COUNT(*) FROM messages WHERE receiver_id = ? AND read_at IS NULL AND sender_id IN (`+placeholders+`) GROUP BY sender_id`,
 		unreadArgs...,
 	)
-	if err == nil {
-		defer unreadRows.Close()
-		for unreadRows.Next() {
-			var sID, cnt int
-			if err := unreadRows.Scan(&sID, &cnt); err == nil {
-				unreadCountMap[sID] = cnt
-			}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
+		return
+	}
+	defer unreadRows.Close()
+	for unreadRows.Next() {
+		var sID, cnt int
+		if err := unreadRows.Scan(&sID, &cnt); err == nil {
+			unreadCountMap[sID] = cnt
 		}
-		if err := unreadRows.Err(); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
-			return
-		}
+	}
+	if err := unreadRows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
+		return
 	}
 
 	// Step 4: Batch load latest message per conversation using SQLite window function
@@ -494,9 +498,12 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 	lastMsgArgs = append(lastMsgArgs, args...)
 
 	msgRows, err := h.db.QueryContext(ctx, lastMsgQuery, lastMsgArgs...)
-	if err == nil {
-		defer msgRows.Close()
-		for msgRows.Next() {
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
+		return
+	}
+	defer msgRows.Close()
+	for msgRows.Next() {
 			var (
 				msgID, msgSenderID, msgReceiverID                     sql.NullInt64
 				msgContent, msgStatus, msgCreatedAt                   sql.NullString
@@ -566,10 +573,9 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 				lastMsgMap[peerUserID] = lastMsg
 			}
 		}
-		if err := msgRows.Err(); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
-			return
-		}
+	if err := msgRows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
+		return
 	}
 
 	// Step 5: Assemble conversation previews
@@ -604,7 +610,7 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 			if lastMsg.FileName != nil && strings.TrimSpace(*lastMsg.FileName) != "" {
 				conv.LastMessagePreview = *lastMsg.FileName
 			} else if lastMsg.Encrypted {
-				conv.LastMessagePreview = "پیام رمزنگاری شده"
+				conv.LastMessagePreview = __("encrypted message")
 			} else {
 				conv.LastMessagePreview = strings.TrimSpace(lastMsg.Content)
 			}
@@ -1118,12 +1124,13 @@ func (h *MessageHandler) GetUsers(c *gin.Context) {
 	var err error
 
 	if searchQuery != "" {
-		// Search by username (case-insensitive)
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(searchQuery)
+		pattern := "%" + escaped + "%"
 		rows, err = h.db.QueryContext(ctx, `
 			SELECT id, username, display_name, avatar_url, created_at FROM users 
-			WHERE id != ? AND (username LIKE ? OR display_name LIKE ?)
+			WHERE id != ? AND (username LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')
 			ORDER BY username LIMIT 20
-		`, userID, "%"+searchQuery+"%", "%"+searchQuery+"%")
+		`, userID, pattern, pattern)
 	} else {
 		rows, err = h.db.QueryContext(ctx, `
 			SELECT id, username, display_name, avatar_url, created_at FROM users WHERE id != ? ORDER BY username LIMIT 20
@@ -1151,15 +1158,11 @@ func (h *MessageHandler) GetUsers(c *gin.Context) {
 			continue
 		}
 		u := UserWithOnline{
-			ID:       user.ID,
-			Username: user.Username,
-			IsOnline: h.onlineChecker != nil && h.onlineChecker.IsUserOnline(user.ID),
-		}
-		if user.DisplayName != nil {
-			u.DisplayName = user.DisplayName
-		}
-		if user.AvatarURL != nil {
-			u.AvatarURL = user.AvatarURL
+			ID:          user.ID,
+			Username:    user.Username,
+			DisplayName: user.DisplayName,
+			AvatarURL:   user.AvatarURL,
+			IsOnline:    h.onlineChecker != nil && h.onlineChecker.IsUserOnline(user.ID),
 		}
 		users = append(users, u)
 	}
@@ -1340,6 +1343,7 @@ func (h *MessageHandler) DeleteConversation(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversation")})
 		return
 	}
+	rows.Close()
 
 	if len(participantIDs) == 0 {
 		var convExists bool
@@ -1511,6 +1515,9 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 	}
 
 	safeFilename := filepath.Base(header.Filename)
+	if safeFilename == "" || safeFilename == "." || safeFilename == "/" {
+		safeFilename = "file"
+	}
 	contentType := header.Header.Get("Content-Type")
 	fileSize := header.Size
 
@@ -1545,7 +1552,6 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 		}
 	}
 
-	ctx = c.Request.Context()
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
 		_ = os.Remove(uploadPath)

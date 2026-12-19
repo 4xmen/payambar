@@ -55,7 +55,7 @@
       "name": "جستجوی مکالمات",
       "short_name": "جستجو",
       "description": "جستجو در مکالمات",
-      "url": "/?search=true",
+      "url": "/",
       "icons": [{ "src": "/favicon-96.png", "sizes": "96x96" }]
     }
   ],

@@ -101,6 +101,12 @@ const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts } = ws;
 
 const appVersion = ref<string>('');
 const isProfileModalOpen = ref<boolean>(false);
+let clientMsgSeq = 0;
+
+function nextClientId(prefix: string): string {
+  clientMsgSeq += 1;
+  return `${prefix}-${Date.now()}-${clientMsgSeq}`;
+}
 
 const userProfileStatusText = computed<string>(() => {
   if (!isAuthed.value) return '';
@@ -174,7 +180,7 @@ async function onSendMessage() {
   }
 
   const receiverId = Number(currentConversationId.value);
-  const clientMessageId = `client-${Date.now()}`;
+  const clientMessageId = nextClientId('client');
   const replyToId = msgs.replyingTo.value?.id || undefined;
 
   const optimistic = msgs.sendTextMessageOptimistic({
@@ -340,7 +346,7 @@ async function saveCallLog(otherUserId: number, logText: string) {
     type: 'message',
     receiver_id: otherUserId,
     content: encryptedPayload ? '' : logText,
-    client_message_id: `call-${Date.now()}`,
+    client_message_id: nextClientId('call'),
     ...(encryptedPayload || {}),
   });
 }
@@ -840,7 +846,6 @@ onBeforeUnmount(() => {
     <AuthContainer
       v-if="!isAuthed"
       :app-version="appVersion"
-      @authenticated="onAuthenticated"
     />
 
     <!-- Authenticated Messenger Flow -->
@@ -910,7 +915,7 @@ onBeforeUnmount(() => {
           @back="onBackFromChat"
           @start-call="onStartCall"
           @load-older="onLoadOlder"
-          @open-message-menu="(ev, m) => msgs.openMessageContextMenu(ev, m, userId)"
+          @open-message-menu="(ev, m) => msgs.openMessageContextMenu(ev, m)"
           @close-message-menu="msgs.closeMessageContextMenu"
           @copy-message="onCopyMessage"
           @delete-message="onDeleteMessage"
