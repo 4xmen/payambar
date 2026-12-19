@@ -26,13 +26,32 @@ const { isDark, toggleTheme } = useTheme();
       @keydown.space.prevent="emit('open-profile')"
       aria-label="پروفایل و تنظیمات"
     >
-      <div class="user-avatar">
-        <img v-if="avatarUrl" :src="avatarUrl" alt="آواتار" class="avatar-img" />
-        <span v-else>{{ (username || '?').charAt(0).toUpperCase() }}</span>
+      <div class="user-avatar-wrapper">
+        <div class="user-avatar">
+          <img v-if="avatarUrl" :src="avatarUrl" alt="آواتار" class="avatar-img" />
+          <span v-else>{{ (username || '?').charAt(0).toUpperCase() }}</span>
+        </div>
+        <span
+          class="online-indicator"
+          :class="{
+            connecting: statusText === 'در حال اتصال...',
+            offline: statusText === 'آفلاین',
+          }"
+          :aria-label="statusText || 'وضعیت اتصال'"
+        ></span>
       </div>
       <div class="user-profile-info">
         <div class="user-profile-name">{{ displayName || username }}</div>
-        <div class="user-profile-status">{{ statusText }}</div>
+        <div
+          class="user-profile-status"
+          :class="{
+            online: statusText === 'آنلاین',
+            connecting: statusText === 'در حال اتصال...',
+            offline: statusText === 'آفلاین',
+          }"
+        >
+          {{ statusText }}
+        </div>
       </div>
     </div>
 

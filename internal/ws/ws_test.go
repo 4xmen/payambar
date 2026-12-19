@@ -131,6 +131,19 @@ func TestHubRun(t *testing.T) {
 	hub.mu.RUnlock()
 }
 
+func drainUserStatus(ch chan interface{}) {
+	for {
+		select {
+		case raw := <-ch:
+			if m, ok := raw.(*MessageEvent); ok && m.Type == "user_status" {
+				continue
+			}
+		default:
+			return
+		}
+	}
+}
+
 func TestMessageEvent(t *testing.T) {
 	db := setupTestDB(t)
 	defer db.Close()
@@ -157,6 +170,8 @@ func TestMessageEvent(t *testing.T) {
 	hub.register <- client2
 
 	time.Sleep(10 * time.Millisecond)
+	drainUserStatus(client1.send)
+	drainUserStatus(client2.send)
 
 	// Send a message from user 1 to user 2
 	msg := &MessageEvent{
@@ -195,7 +210,7 @@ func TestMessageEvent(t *testing.T) {
 		if !ok {
 			t.Error("Received wrong type")
 		}
-		if receivedMsg.Type != "message" && receivedMsg.Type != "status_update" {
+		if receivedMsg.Type != "message" && receivedMsg.Type != "status_update" && receivedMsg.Type != "user_status" {
 			t.Errorf("Expected message or status_update, got '%s'", receivedMsg.Type)
 		}
 	default:
@@ -228,6 +243,8 @@ func TestStatusUpdateBroadcast(t *testing.T) {
 	hub.register <- client2
 
 	time.Sleep(10 * time.Millisecond)
+	drainUserStatus(client1.send)
+	drainUserStatus(client2.send)
 
 	// Send status update
 	statusUpdate := &MessageEvent{
@@ -602,6 +619,8 @@ func TestSignalingForwarding(t *testing.T) {
 	hub.register <- client2
 
 	time.Sleep(10 * time.Millisecond)
+	drainUserStatus(client1.send)
+	drainUserStatus(client2.send)
 
 	// Simulate a call_offer from user 1 to user 2
 	offerEvent := &InboundEvent{
@@ -666,6 +685,8 @@ func TestCallRingingSignaling(t *testing.T) {
 	hub.register <- client2
 
 	time.Sleep(10 * time.Millisecond)
+	drainUserStatus(client1.send)
+	drainUserStatus(client2.send)
 
 	// Simulate call_ringing from user 2 to user 1
 	ringingEvent := &InboundEvent{
@@ -759,15 +780,23 @@ func TestPendingMessagesDeliveredOnConnect(t *testing.T) {
 	// user2 connects -> pending message becomes delivered, sender is notified.
 	hub.register <- &Client{userID: 2, hub: hub, send: make(chan interface{}, 16)}
 
-	select {
-	case ev := <-sender.send:
-		m, ok := ev.(*MessageEvent)
-		if !ok || m.Type != "status_update" || m.Status != "delivered" || m.MessageID != int(msgID) {
-			t.Fatalf("unexpected event: %#v", ev)
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case ev := <-sender.send:
+			m, ok := ev.(*MessageEvent)
+			if ok && m.Type == "user_status" {
+				continue
+			}
+			if !ok || m.Type != "status_update" || m.Status != "delivered" || m.MessageID != int(msgID) {
+				t.Fatalf("unexpected event: %#v", ev)
+			}
+			goto deliveredChecked
+		case <-deadline:
+			t.Fatal("sender was not notified of delivery")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("sender was not notified of delivery")
 	}
+deliveredChecked:
 
 	var status string
 	var deliveredAt sql.NullString
@@ -843,6 +872,8 @@ func TestReactionUpdateBroadcast(t *testing.T) {
 	hub.register <- client1
 	hub.register <- client2
 	time.Sleep(10 * time.Millisecond)
+	drainUserStatus(client1.send)
+	drainUserStatus(client2.send)
 
 	hub.BroadcastReactionUpdate(7, 1, 2, []models.MessageReaction{{Emoji: "👍", Count: 1, ReactedByMe: true}})
 	time.Sleep(30 * time.Millisecond)

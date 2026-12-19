@@ -235,6 +235,12 @@ function reconcileConversations(
     }
   }
 
+  function clearAllOnlineStatuses(): void {
+    for (const conv of conversations.value) {
+      conv.is_online = false;
+    }
+  }
+
   async function startNewConversation(
     token: string,
     userId: number,
@@ -379,5 +385,6 @@ function reconcileConversations(
     handleConvPullEnd,
     resetConvPullToRefresh,
     setConversationOnlineStatus,
+    clearAllOnlineStatuses,
   };
 }

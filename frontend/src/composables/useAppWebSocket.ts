@@ -48,6 +48,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
   function closeWebSocket(intentional = true) {
     wsIntentionalClose = intentional;
     wsConnected.value = false;
+    convs.clearAllOnlineStatuses();
     if (wsReconnectTimer) {
       clearTimeout(wsReconnectTimer);
       wsReconnectTimer = null;
@@ -88,14 +89,19 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     wsIntentionalClose = false;
     wsConnected.value = false;
 
+    let wasDisconnected = false;
     const socket = createConnection({
       wsUrl: WS_URL,
       token: auth.token.value!,
       onOpen: () => {
         if (wsInstance !== socket) return;
+        const shouldRefresh = wasDisconnected || wsReconnectAttempts.value > 0;
         wsReconnectAttempts.value = 0;
         serverOffline.value = false;
         wsConnected.value = true;
+        if (shouldRefresh && auth.token.value) {
+          convs.loadConversationsList(auth.token.value, msgs.messages);
+        }
       },
       onMessage: (data) => {
         if (wsInstance !== socket) return;
@@ -104,15 +110,19 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       onError: () => {
         if (wsInstance !== socket) return;
         if (!auth.isAuthed.value || wsIntentionalClose) return;
+        wasDisconnected = true;
         serverOffline.value = true;
         wsConnected.value = false;
+        convs.clearAllOnlineStatuses();
       },
       onClose: () => {
         // Ignore close events from sockets that were already replaced.
         if (wsInstance !== socket) return;
         const intentionalClose = wsIntentionalClose;
+        wasDisconnected = true;
         wsInstance = null;
         wsConnected.value = false;
+        convs.clearAllOnlineStatuses();
         if (
           !shouldReconnect({
             isAuthed: auth.isAuthed.value,
@@ -296,6 +306,11 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
           typingUsers[senderId] = false;
           delete typingTimers[senderId];
         }, 3500);
+      }
+    } else if (data.type === 'user_status') {
+      const uid = Number(data.user_id);
+      if (uid > 0) {
+        convs.setConversationOnlineStatus(uid, Boolean(data.is_online));
       }
     } else if (data.type === 'reaction_update') {
       updateMessageReactions(

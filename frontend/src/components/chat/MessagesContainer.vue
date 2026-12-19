@@ -86,8 +86,8 @@ watch(
 );
 
 watch(
-  () => props.messages,
-  (newMsgs) => {
+  () => [props.messages, props.messages.length] as const,
+  ([newMsgs]) => {
     if (!props.currentConversationId) return;
 
     if (!isInitialLoadDone.value) {
@@ -96,9 +96,7 @@ watch(
           const key = getMsgKey(m);
           if (key) knownMessageIds.value.add(key);
         }
-        if (newMsgs.length > 0) {
-          isInitialLoadDone.value = true;
-        }
+        isInitialLoadDone.value = true;
       }
       return;
     }
@@ -122,7 +120,7 @@ watch(
       }
     }
   },
-  { deep: false, immediate: true }
+  { immediate: true }
 );
 
 function showDaySeparator(index: number): boolean {
@@ -193,7 +191,7 @@ defineExpose({
       <strong>هنوز پیامی وجود ندارد</strong>
       <span>اولین پیام را بفرستید و گفتگو را شروع کنید.</span>
     </div>
-    <div v-else>
+    <div v-else :key="'chat-' + currentConversationId" class="chat-messages-enter">
       <div v-if="loadingOlderMessages" class="loading-older">
         در حال بارگذاری پیام‌های قدیمی‌تر...
       </div>

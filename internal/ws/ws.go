@@ -69,6 +69,8 @@ type MessageEvent struct {
 	ClientMsgID    string                   `json:"client_message_id,omitempty"`
 	SenderID       int                      `json:"sender_id,omitempty"`
 	ReceiverID     int                      `json:"receiver_id,omitempty"`
+	UserID         int                      `json:"user_id,omitempty"`
+	IsOnline       *bool                    `json:"is_online,omitempty"`
 	Content        string                   `json:"content,omitempty"`
 	Encrypted      bool                     `json:"encrypted,omitempty"`
 	E2EEVersion    int                      `json:"e2ee_v,omitempty"`
@@ -253,6 +255,7 @@ func (h *Hub) Run() {
 			return
 		case client := <-h.register:
 			h.mu.Lock()
+			_, wasOnline := h.clients[client.userID]
 			if existing, ok := h.clients[client.userID]; ok && existing != client {
 				// Replace a stale connection for the same user; its writePump
 				// will exit and its unregister event is ignored by identity check.
@@ -269,6 +272,17 @@ func (h *Hub) Run() {
 			totalClients := len(h.clients)
 			h.mu.Unlock()
 			log.Printf("User %d connected (total: %d)", client.userID, totalClients)
+			if !wasOnline {
+				online := true
+				select {
+				case h.broadcast <- &MessageEvent{
+					Type:     "user_status",
+					UserID:   client.userID,
+					IsOnline: &online,
+				}:
+				default:
+				}
+			}
 			// Messages sent while this user was offline are now deliverable.
 			go h.markPendingDelivered(client.userID)
 			if pendingOffer != nil {
@@ -281,13 +295,26 @@ func (h *Hub) Run() {
 
 		case client := <-h.unregister:
 			h.mu.Lock()
+			removed := false
 			if current, ok := h.clients[client.userID]; ok && current == client {
 				delete(h.clients, client.userID)
 				close(client.send)
+				removed = true
 			}
 			totalClients := len(h.clients)
 			h.mu.Unlock()
 			log.Printf("User %d disconnected (total: %d)", client.userID, totalClients)
+			if removed {
+				online := false
+				select {
+				case h.broadcast <- &MessageEvent{
+					Type:     "user_status",
+					UserID:   client.userID,
+					IsOnline: &online,
+				}:
+				default:
+				}
+			}
 
 		case message := <-h.broadcast:
 			h.broadcast_message(message)
@@ -345,6 +372,18 @@ func (h *Hub) broadcast_message(message interface{}) {
 				}
 			}
 			if client, ok := h.clients[msg.ReceiverID]; ok {
+				select {
+				case client.send <- msg:
+				default:
+				}
+			}
+			h.mu.RUnlock()
+		} else if msg.Type == "user_status" {
+			h.mu.RLock()
+			for id, client := range h.clients {
+				if id == msg.UserID {
+					continue
+				}
 				select {
 				case client.send <- msg:
 				default:

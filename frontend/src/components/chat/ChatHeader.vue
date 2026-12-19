@@ -56,6 +56,7 @@ const emit = defineEmits<{
           </span>
           <span class="chat-header-status" role="status" v-if="isTyping">در حال نوشتن...</span>
           <span class="chat-header-status" role="status" v-else-if="conversation.is_online">آنلاین</span>
+          <span class="chat-header-status offline" role="status" v-else>آفلاین</span>
         </div>
       </template>
     </div>

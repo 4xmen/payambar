@@ -1092,6 +1092,14 @@ dialog.modal.modal-closing .modal-content {
     outline-offset: 2px;
 }
 
+.user-avatar-wrapper {
+    position: relative;
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    flex-shrink: 0;
+}
+
 .user-avatar {
     width: 42px;
     height: 42px;
@@ -1206,6 +1214,26 @@ dialog.modal.modal-closing .modal-content {
     border: 2px solid var(--surface);
     border-radius: var(--radius-full);
     z-index: 1;
+}
+
+.online-indicator.connecting {
+    background: var(--warning, #f59e0b);
+}
+
+.online-indicator.offline {
+    background: var(--muted);
+}
+
+.user-profile-status.online {
+    color: var(--online);
+}
+
+.user-profile-status.connecting {
+    color: var(--warning, #f59e0b);
+}
+
+.user-profile-status.offline {
+    color: var(--muted);
 }
 
 .conversation-info {
@@ -1443,6 +1471,10 @@ dialog.modal.modal-closing .modal-content {
     font-size: 0.75rem;
     color: var(--online);
     font-weight: 500;
+}
+
+.chat-header-status.offline {
+    color: var(--muted);
 }
 
 .select-chat {
@@ -3626,19 +3658,43 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
     opacity: 0;
 }
 
+.chat-messages-enter {
+    animation: chatSwitchIn 0.18s var(--ease-out);
+}
+
+@keyframes chatSwitchIn {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
 /* Safe chat message entrance animation (applied only to live messages) */
 .message.message-live-enter {
-    animation: messageSlideIn 0.25s var(--ease-out);
+    animation: messageSlideIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transform-origin: bottom center;
+}
+
+.message.sent.message-live-enter {
+    transform-origin: bottom right;
+}
+
+.message.received.message-live-enter {
+    transform-origin: bottom left;
 }
 
 @keyframes messageSlideIn {
     from {
         opacity: 0;
-        transform: translateY(12px) scale(0.98);
+        transform: translate3d(0, 18px, 0) scale(0.92);
     }
     to {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
     }
 }
 
