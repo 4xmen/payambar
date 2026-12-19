@@ -37,6 +37,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'back'): void;
   (e: 'start-call'): void;
+  (e: 'start-video-call'): void;
   (e: 'load-older'): void;
   (e: 'open-message-menu', event: MouseEvent, msg: Message): void;
   (e: 'close-message-menu'): void;
@@ -170,6 +171,7 @@ defineExpose({
       :is-typing="isTyping"
       @back="emit('back')"
       @call="emit('start-call')"
+      @video-call="emit('start-video-call')"
     />
 
     <MessagesContainer

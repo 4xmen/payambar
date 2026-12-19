@@ -129,11 +129,12 @@ self.addEventListener('push', (event) => {
   }
 
   const isCall = payload.type === 'incoming_call';
-  const title = payload.title || (isCall ? '📞 تماس صوتی ورودی' : 'پیام جدید');
-  const callerName = payload.caller_username || payload.body || 'تماس صوتی';
+  const isVideoCall = isCall && payload.call_type === 'video';
+  const title = payload.title || (isCall ? (isVideoCall ? '📹 تماس تصویری ورودی' : '📞 تماس صوتی ورودی') : 'پیام جدید');
+  const callerName = payload.caller_username || payload.body || (isVideoCall ? 'تماس تصویری' : 'تماس صوتی');
 
   const options = {
-    body: isCall ? `تماس از طرف ${callerName}` : (payload.body || 'پیام جدید دارید'),
+    body: isCall ? `${isVideoCall ? 'تماس تصویری از طرف' : 'تماس از طرف'} ${callerName}` : (payload.body || 'پیام جدید دارید'),
     icon: '/favicon-192.png',
     badge: '/favicon-96.png',
     data: {

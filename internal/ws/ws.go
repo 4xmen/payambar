@@ -33,7 +33,7 @@ type Hub struct {
 // PushNotifier sends push notifications to offline users.
 type PushNotifier interface {
 	SendNewMessageNotification(receiverID int, senderUsername string)
-	SendIncomingCallNotification(receiverID int, senderUsername string, callerID int)
+	SendIncomingCallNotification(receiverID int, senderUsername string, callerID int, callType string)
 }
 
 type Client struct {
@@ -420,12 +420,12 @@ func (h *Hub) broadcast_message(message interface{}) {
 			}
 			h.mu.Unlock()
 
-			// If receiver is offline and it's a call offer, send incoming call push notification asynchronously
 			if pn := h.getPushNotifier(); msg.Type == "call_offer" && !receiverOnline && pn != nil {
 				receiverID := msg.ReceiverID
 				senderID := msg.SenderID
 				dbConn := h.db
-				go func(rID, sID int) {
+				callType := callTypeFromPayload(msg.Payload)
+				go func(rID, sID int, cType string) {
 					var senderUsername string
 					if dbConn != nil {
 						_ = dbConn.QueryRow("SELECT username FROM users WHERE id = ?", sID).Scan(&senderUsername)
@@ -433,8 +433,8 @@ func (h *Hub) broadcast_message(message interface{}) {
 					if senderUsername == "" {
 						senderUsername = "someone"
 					}
-					pn.SendIncomingCallNotification(rID, senderUsername, sID)
-				}(receiverID, senderID)
+					pn.SendIncomingCallNotification(rID, senderUsername, sID, cType)
+				}(receiverID, senderID, callType)
 			}
 		}
 	}
@@ -509,7 +509,7 @@ func (c *Client) readPump() {
 			c.handleMarkDelivered(&event)
 		case "mark_read":
 			c.handleMarkRead(&event)
-		case "call_offer", "call_answer", "ice_candidate", "call_reject", "call_hangup", "call_ringing", "typing":
+		case "call_offer", "call_answer", "ice_candidate", "call_reject", "call_hangup", "call_ringing", "call_media_state", "typing":
 			c.handleSignalingEvent(&event)
 		}
 	}
@@ -619,6 +619,13 @@ func (c *Client) handleMessageEvent(event *InboundEvent) {
 	}
 
 	c.hub.enqueueBroadcast(msg)
+}
+
+func callTypeFromPayload(payload map[string]interface{}) string {
+	if rawType, ok := payload["call_type"].(string); ok && rawType == "video" {
+		return "video"
+	}
+	return "audio"
 }
 
 func (c *Client) handleSignalingEvent(event *InboundEvent) {

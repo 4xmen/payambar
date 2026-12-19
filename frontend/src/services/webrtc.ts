@@ -1,4 +1,4 @@
-import type { WebRTCConfig } from '../types';
+import type { CallMediaType, WebRTCConfig } from '../types';
 import { authHeaders } from './api';
 
 export async function fetchWebRTCConfig(
@@ -19,13 +19,18 @@ export async function fetchWebRTCConfig(
   return [{ urls: 'stun:stun.l.google.com:19302' }];
 }
 
-export function setupMediaSession(name: string, onHangup: () => void): void {
+export function setupMediaSession(
+  name: string,
+  onHangup: () => void,
+  callType: CallMediaType = 'audio'
+): void {
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
     try {
+      const label = callType === 'video' ? 'تماس تصویری' : 'تماس صوتی';
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: name || 'تماس صوتی',
+        title: name || label,
         artist: 'Payambar',
-        album: 'تماس صوتی در حال انجام',
+        album: `${label} در حال انجام`,
       });
       navigator.mediaSession.playbackState = 'playing';
       navigator.mediaSession.setActionHandler('hangup' as MediaSessionAction, onHangup);

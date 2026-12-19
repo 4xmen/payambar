@@ -101,12 +101,15 @@ export interface SessionData {
   displayName: string;
 }
 
+export type CallMediaType = 'audio' | 'video';
+
 export interface IncomingCall {
   sender_id: number;
   username: string;
   displayName?: string;
   avatar_url?: string | null;
   offer?: RTCSessionDescriptionInit | null;
+  callType: CallMediaType;
 }
 
 export interface OutgoingCall {
@@ -115,6 +118,7 @@ export interface OutgoingCall {
   displayName?: string;
   avatarUrl?: string | null;
   status: 'calling' | 'ringing';
+  callType: CallMediaType;
 }
 
 export interface ActiveCall {
@@ -122,6 +126,7 @@ export interface ActiveCall {
   username: string;
   displayName?: string;
   avatar_url?: string | null;
+  callType: CallMediaType;
 }
 
 export interface WebRTCConfig {

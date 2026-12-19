@@ -1,14 +1,27 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import type { OutgoingCall } from '../../types';
+import CallIcon from './CallIcon.vue';
 
-defineProps<{
+const props = defineProps<{
   outgoingCall: OutgoingCall;
+  localStream?: MediaStream | null;
 }>();
 
 const emit = defineEmits<{
   (e: 'cancel'): void;
 }>();
+
+const previewVideoRef = ref<HTMLVideoElement | null>(null);
+
+watch(
+  [previewVideoRef, () => props.localStream, () => props.outgoingCall.callType],
+  ([el, stream, callType]) => {
+    if (!el) return;
+    el.srcObject = callType === 'video' && stream ? stream : null;
+  },
+  { immediate: true }
+);
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') emit('cancel');
@@ -20,7 +33,19 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 <template>
   <div class="modal">
     <div class="modal-content incoming-call-modal" role="alertdialog" aria-live="polite" aria-label="تماس خروجی">
-      <div class="call-avatar-wrapper">
+      <div
+        v-if="outgoingCall.callType === 'video' && localStream"
+        class="outgoing-video-preview"
+      >
+        <video
+          ref="previewVideoRef"
+          class="outgoing-video-el"
+          autoplay
+          playsinline
+          muted
+        ></video>
+      </div>
+      <div v-else class="call-avatar-wrapper">
         <div class="call-avatar-pulse" :class="{ 'pulse-active': outgoingCall.status === 'ringing' }"></div>
         <div class="call-avatar">
           <img
@@ -37,20 +62,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <transition name="fade" mode="out-in">
           <p v-if="outgoingCall.status === 'ringing'" key="ringing" class="call-status-ringing">
             <span class="status-dot ringing-dot"></span>
-            در حال زنگ خوردن...
+            {{ outgoingCall.callType === 'video' ? 'تماس تصویری در حال زنگ خوردن...' : 'در حال زنگ خوردن...' }}
           </p>
           <p v-else key="calling" class="call-status-calling">
             <span class="status-dot calling-dot"></span>
-            در حال برقراری ارتباط...
+            {{ outgoingCall.callType === 'video' ? 'در حال برقراری تماس تصویری...' : 'در حال برقراری ارتباط...' }}
           </p>
         </transition>
       </div>
       <div class="call-actions">
         <button type="button" class="btn-decline" @click="emit('cancel')">
           <span>
-            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
+            <CallIcon name="close" :size="20" />
           </span>
           لغو تماس
         </button>
@@ -58,3 +81,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
     </div>
   </div>
 </template>
+
+<style scoped>
+.outgoing-video-preview {
+  width: 140px;
+  height: 180px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #0f172a;
+  box-shadow: var(--shadow-md);
+  border: 2px solid var(--avatar-border);
+}
+
+.outgoing-video-el {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+</style>

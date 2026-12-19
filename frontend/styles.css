@@ -1610,6 +1610,22 @@ dialog.modal.modal-closing .modal-content {
     background: rgba(255, 255, 255, 0.25);
 }
 
+.btn-expand-video {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transition: background 0.15s ease;
+}
+
+.btn-expand-video:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
 .btn-hangup {
     background: var(--danger);
     color: #ffffff;

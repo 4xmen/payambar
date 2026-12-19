@@ -56,6 +56,7 @@ type payload struct {
 	URL            string `json:"url"`
 	CallerID       int    `json:"caller_id,omitempty"`
 	CallerUsername string `json:"caller_username,omitempty"`
+	CallType       string `json:"call_type,omitempty"`
 	SenderUsername string `json:"sender_username,omitempty"`
 }
 
@@ -96,14 +97,21 @@ func (n *Notifier) SendNewMessageNotification(receiverID int, senderUsername str
 }
 
 // SendIncomingCallNotification sends an urgent push notification for an incoming call.
-func (n *Notifier) SendIncomingCallNotification(receiverID int, callerUsername string, callerID int) {
+func (n *Notifier) SendIncomingCallNotification(receiverID int, callerUsername string, callerID int, callType string) {
+	title := "📞 تماس صوتی ورودی"
+	body := "تماس صوتی از طرف " + callerUsername
+	if callType == "video" {
+		title = "📹 تماس تصویری ورودی"
+		body = "تماس تصویری از طرف " + callerUsername
+	}
 	n.sendToUser(receiverID, payload{
 		Type:           "incoming_call",
-		Title:          "📞 تماس صوتی ورودی",
-		Body:           "تماس از طرف " + callerUsername,
+		Title:          title,
+		Body:           body,
 		CallerUsername: callerUsername,
 		CallerID:       callerID,
-		URL:            fmt.Sprintf("/?call_from=%d", callerID),
+		CallType:       callType,
+		URL:            fmt.Sprintf("/?call_from=%d&call_type=%s", callerID, callType),
 	}, 45, webpush.UrgencyHigh)
 }
 

@@ -9,6 +9,10 @@ import UserSearchItem from '@/components/chat/UserSearchItem.vue';
 import ChatHeader from '@/components/chat/ChatHeader.vue';
 import MessageItem from '@/components/chat/MessageItem.vue';
 import ActiveCallBar from '@/components/call/ActiveCallBar.vue';
+import CallManager from '@/components/call/CallManager.vue';
+import IncomingCallModal from '@/components/call/IncomingCallModal.vue';
+import VideoCallOverlay from '@/components/call/VideoCallOverlay.vue';
+import { useCall } from '@/composables/useCall';
 import ProfileModal from '@/components/profile/ProfileModal.vue';
 import AboutTab from '@/components/profile/tabs/AboutTab.vue';
 import AppearanceTab from '@/components/profile/tabs/AppearanceTab.vue';
@@ -194,6 +198,11 @@ describe('Component Unit Tests', () => {
       expect(callBtn.exists()).toBe(true);
       await callBtn.trigger('click');
       expect(wrapper.emitted('call')).toBeTruthy();
+
+      const videoCallBtn = wrapper.find('.video-call-btn');
+      expect(videoCallBtn.exists()).toBe(true);
+      await videoCallBtn.trigger('click');
+      expect(wrapper.emitted('video-call')).toBeTruthy();
     });
   });
 
@@ -326,6 +335,7 @@ describe('Component Unit Tests', () => {
             user_id: 10,
             username: 'reza',
             displayName: 'رضا',
+            callType: 'audio',
           },
           callDuration: '02:15',
           chatListOpen: false,
@@ -339,6 +349,123 @@ describe('Component Unit Tests', () => {
       const hangupBtn = wrapper.find('.btn-hangup');
       await hangupBtn.trigger('click');
       expect(wrapper.emitted('hangup')).toBeTruthy();
+    });
+
+    it('renders expand video button for video calls and emits expand-video', async () => {
+      const wrapper = mount(ActiveCallBar, {
+        props: {
+          activeCall: {
+            user_id: 10,
+            username: 'reza',
+            displayName: 'رضا',
+            callType: 'video',
+          },
+          callDuration: '01:00',
+          chatListOpen: false,
+          currentConversationId: 10,
+        },
+      });
+
+      const expandBtn = wrapper.find('.btn-expand-video');
+      expect(expandBtn.exists()).toBe(true);
+      await expandBtn.trigger('click');
+      expect(wrapper.emitted('expand-video')).toBeTruthy();
+    });
+  });
+
+  describe('IncomingCallModal.vue', () => {
+    it('shows video call label when callType is video', () => {
+      const wrapper = mount(IncomingCallModal, {
+        props: {
+          incomingCall: {
+            sender_id: 10,
+            username: 'reza',
+            displayName: 'رضا',
+            callType: 'video',
+          },
+        },
+      });
+
+      expect(wrapper.text()).toContain('تماس تصویری ورودی...');
+    });
+  });
+
+  describe('VideoCallOverlay.vue', () => {
+    it('renders controls and emits video actions', async () => {
+      const wrapper = mount(VideoCallOverlay, {
+        props: {
+          activeCall: {
+            user_id: 10,
+            username: 'reza',
+            displayName: 'رضا',
+            callType: 'video',
+          },
+          localStream: null,
+          remoteVideoStream: null,
+          callDuration: '00:42',
+          connectionState: 'connected',
+          isMuted: false,
+          isCameraOff: false,
+          remoteCameraOff: true,
+          connectionQuality: 2,
+          facingMode: 'user',
+          hasMultipleCameras: true,
+        },
+      });
+
+      expect(wrapper.text()).toContain('رضا');
+      expect(wrapper.text()).toContain('00:42');
+      expect(wrapper.text()).toContain('دوربین طرف مقابل خاموش است');
+      const signalBars = wrapper.find('.signal-bars');
+      expect(signalBars.exists()).toBe(true);
+      expect(signalBars.classes()).toContain('is-fair');
+      expect(wrapper.findAll('.signal-bar.active').length).toBe(2);
+
+      await wrapper.find('.video-minimize-btn').trigger('click');
+      expect(wrapper.emitted('minimize')).toBeTruthy();
+
+      const ctrlBtns = wrapper.findAll('.video-ctrl-btn');
+      expect(ctrlBtns.length).toBe(4);
+      await ctrlBtns[0].trigger('click');
+      await ctrlBtns[1].trigger('click');
+      await ctrlBtns[2].trigger('click');
+      await ctrlBtns[3].trigger('click');
+
+      expect(wrapper.emitted('toggle-mute')).toBeTruthy();
+      expect(wrapper.emitted('toggle-camera')).toBeTruthy();
+      expect(wrapper.emitted('switch-camera')).toBeTruthy();
+      expect(wrapper.emitted('hangup')).toBeTruthy();
+    });
+  });
+
+  describe('CallManager.vue', () => {
+    it('switches between VideoCallOverlay and ActiveCallBar on minimize and expand', async () => {
+      const call = useCall();
+      call.activeCall.value = {
+        user_id: 10,
+        username: 'reza',
+        displayName: 'رضا',
+        callType: 'video',
+      };
+
+      const wrapper = mount(CallManager, {
+        props: {
+          chatListOpen: false,
+          currentConversationId: 10,
+        },
+      });
+
+      expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
+      expect(wrapper.find('.active-call-bar').exists()).toBe(false);
+
+      await wrapper.find('.video-minimize-btn').trigger('click');
+      expect(wrapper.find('.video-call-overlay').exists()).toBe(false);
+      expect(wrapper.find('.active-call-bar').exists()).toBe(true);
+
+      await wrapper.find('.btn-expand-video').trigger('click');
+      expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
+
+      call.activeCall.value = null;
     });
   });
 

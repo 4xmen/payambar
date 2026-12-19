@@ -45,6 +45,11 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     }
   }
 
+  call.configureCallTransport({
+    sendWsMessage: sendWsJson,
+    onSaveCallLog: options?.onSaveCallLog,
+  });
+
   function closeWebSocket(intentional = true) {
     wsIntentionalClose = intentional;
     wsConnected.value = false;
@@ -174,18 +179,15 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         avatar_url: null,
       };
 
-      call.setIncomingCall(
-        {
-          sender_id: Number(data.sender_id),
-          username: sender.username,
-          displayName: sender.display_name,
-          avatar_url: sender.avatar_url,
-          offer: data.payload.offer,
-        },
-        sendWsJson
-      );
+      call.setIncomingCall({
+        sender_id: Number(data.sender_id),
+        username: sender.username,
+        displayName: sender.display_name,
+        avatar_url: sender.avatar_url,
+        offer: data.payload.offer,
+        callType: data.payload?.call_type === 'video' ? 'video' : 'audio',
+      });
 
-      // Notify caller that we are actively ringing
       sendWsJson({
         type: 'call_ringing',
         receiver_id: Number(data.sender_id),
@@ -194,7 +196,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       if (call.pendingAutoAnswer.value) {
         call.pendingAutoAnswer.value = false;
         nextTick(() => {
-          call.acceptCall(sendWsJson, options?.onSaveCallLog);
+          call.acceptCall();
         });
       }
     } else if (data.type === 'call_ringing') {
@@ -209,7 +211,15 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         call.outgoingCall.value &&
         Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id)
       ) {
-        await call.handleCallAnswer(data.payload.answer, sendWsJson);
+        await call.handleCallAnswer(data.payload.answer);
+      }
+    } else if (data.type === 'call_media_state') {
+      const senderId = Number(data.sender_id);
+      if (
+        (call.activeCall.value && Number(call.activeCall.value.user_id) === senderId) ||
+        (call.outgoingCall.value && Number(call.outgoingCall.value.receiver_id) === senderId)
+      ) {
+        call.handleRemoteMediaState(data.payload);
       }
     } else if (data.type === 'ice_candidate') {
       await call.handleIncomingIceCandidate(data.payload?.candidate);
@@ -219,7 +229,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id)
       ) {
         const reason = data.payload?.reason;
-        call.endCall({ isInitiator: false, sendWsMessage: sendWsJson });
+        call.endCall({ isInitiator: false });
         if (reason === 'busy') {
           playBusyTone();
           toast.showToast('کاربر در حال مکالمه است');
@@ -236,7 +246,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         (call.incomingCall.value && Number(call.incomingCall.value.sender_id) === Number(data.sender_id)) ||
         (call.outgoingCall.value && Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id))
       ) {
-        call.endCall({ isInitiator: false, sendWsMessage: sendWsJson });
+        call.endCall({ isInitiator: false });
       }
     } else if (data.type === 'message') {
       const normalizedMessage = await e2ee.maybeDecryptMessage(

@@ -893,3 +893,72 @@ func TestReactionUpdateBroadcast(t *testing.T) {
 		}
 	}
 }
+
+type stubCallPushNotifier struct {
+	ch chan string
+}
+
+func (s *stubCallPushNotifier) SendNewMessageNotification(receiverID int, senderUsername string) {}
+
+func (s *stubCallPushNotifier) SendIncomingCallNotification(receiverID int, senderUsername string, callerID int, callType string) {
+	s.ch <- callType
+}
+
+func TestVideoCallSignalingAndMediaState(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+
+	hub := NewHub(db)
+	pushStub := &stubCallPushNotifier{ch: make(chan string, 4)}
+	hub.SetPushNotifier(pushStub)
+	defer hub.Stop()
+	go hub.Run()
+
+	client1 := &Client{userID: 1, hub: hub, send: make(chan interface{}, 16)}
+	client2 := &Client{userID: 2, hub: hub, send: make(chan interface{}, 16)}
+	hub.register <- client1
+	hub.register <- client2
+	time.Sleep(10 * time.Millisecond)
+	drainUserStatus(client1.send)
+	drainUserStatus(client2.send)
+
+	client1.handleSignalingEvent(&InboundEvent{
+		Type:       "call_media_state",
+		ReceiverID: 2,
+		Payload: map[string]interface{}{
+			"cameraOff": true,
+			"muted":     false,
+		},
+	})
+
+	select {
+	case raw := <-client2.send:
+		ev, ok := raw.(*MessageEvent)
+		if !ok || ev.Type != "call_media_state" {
+			t.Fatalf("expected call_media_state event, got %#v", raw)
+		}
+		if ev.Payload["cameraOff"] != true {
+			t.Fatalf("expected cameraOff=true, got %#v", ev.Payload["cameraOff"])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("client2 did not receive call_media_state")
+	}
+
+	client1.handleSignalingEvent(&InboundEvent{
+		Type:       "call_offer",
+		ReceiverID: 99,
+		Payload: map[string]interface{}{
+			"offer":     "sdp",
+			"call_type": "video",
+		},
+	})
+
+	select {
+	case callType := <-pushStub.ch:
+		if callType != "video" {
+			t.Fatalf("expected push callType=video, got %q", callType)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected offline video call push notification")
+	}
+}

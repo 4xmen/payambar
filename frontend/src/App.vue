@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { Conversation, Message, SearchUser } from './types';
+import type { CallMediaType, Conversation, Message, SearchUser } from './types';
 import { API_URL, setUnauthorizedHandler } from './services/api';
 import { unreadIncomingIds } from './services/messages';
 import { findByUserId, markConversationRead } from './services/conversations';
@@ -21,9 +21,7 @@ import AuthContainer from './components/auth/AuthContainer.vue';
 import ProfileModal from './components/profile/ProfileModal.vue';
 import ChatListPanel from './components/chat/ChatListPanel.vue';
 import ChatPanel from './components/chat/ChatPanel.vue';
-import ActiveCallBar from './components/call/ActiveCallBar.vue';
-import IncomingCallModal from './components/call/IncomingCallModal.vue';
-import OutgoingCallModal from './components/call/OutgoingCallModal.vue';
+import CallManager from './components/call/CallManager.vue';
 import ToastNotification from './components/ui/ToastNotification.vue';
 import ConfirmModal from './components/ui/ConfirmModal.vue';
 
@@ -95,15 +93,7 @@ const {
   messageContextMenu,
   pullToRefresh,
 } = msgs;
-const {
-  activeCall,
-  incomingCall,
-  outgoingCall,
-  callDuration,
-  callConnectionState,
-  isMuted,
-  isSpeaking,
-} = call;
+const { activeCall, incomingCall } = call;
 const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts, typingUsers } = ws;
 
 const appVersion = ref<string>('');
@@ -425,7 +415,7 @@ async function saveCallLog(otherUserId: number, logText: string) {
   });
 }
 
-function onStartCall() {
+function onStartCall(callType: CallMediaType = 'audio') {
   if (!currentConversation.value) return;
   const c = currentConversation.value;
   call.startCall({
@@ -433,24 +423,7 @@ function onStartCall() {
     username: c.username,
     displayName: c.display_name,
     avatarUrl: c.avatar_url,
-    sendWsMessage: ws.sendWsJson,
-    onSaveCallLog: saveCallLog,
-  });
-}
-
-function onAcceptCall() {
-  call.acceptCall(ws.sendWsJson, saveCallLog);
-}
-
-function onRejectCall() {
-  call.rejectCall(ws.sendWsJson, saveCallLog);
-}
-
-function onHangupCall() {
-  call.endCall({
-    isInitiator: true,
-    sendWsMessage: ws.sendWsJson,
-    onSaveCallLog: saveCallLog,
+    callType,
   });
 }
 
@@ -669,7 +642,7 @@ function handleAutoAnswer(callerId: number | null) {
     if (!callerId || Number(incomingCall.value.sender_id) === callerId) {
       call.pendingAutoAnswer.value = false;
       pendingAutoAnswerCallerId.value = null;
-      onAcceptCall();
+      call.acceptCall();
     }
   }
 }
@@ -701,9 +674,10 @@ function parseCallQueryParams() {
     }
   }
 
-  if (callFrom || params.has('auto_answer') || sharedParts.length > 0 || params.has('title') || params.has('text') || params.has('url')) {
+  if (callFrom || params.has('auto_answer') || params.has('call_type') || sharedParts.length > 0 || params.has('title') || params.has('text') || params.has('url')) {
     params.delete('call_from');
     params.delete('auto_answer');
+    params.delete('call_type');
     params.delete('title');
     params.delete('text');
     params.delete('url');
@@ -723,7 +697,7 @@ watch(
       ) {
         call.pendingAutoAnswer.value = false;
         pendingAutoAnswerCallerId.value = null;
-        onAcceptCall();
+        call.acceptCall();
       }
     }
   }
@@ -903,7 +877,7 @@ function closeNewChatModal() {
 
 function resetAuthenticatedState() {
   hasInAppChatHistory = false;
-  call.endCall({ isInitiator: true, sendWsMessage: ws.sendWsJson });
+  call.endCall({ isInitiator: true });
   ws.closeWebSocket(true);
   leaveCurrentConversation();
   convs.resetConvPullToRefresh();
@@ -975,22 +949,11 @@ onBeforeUnmount(() => {
 
     <!-- Authenticated Messenger Flow -->
     <div class="messenger-wrapper" v-else>
-      <!-- Global Active Call Banner -->
-      <transition name="call-bar">
-        <ActiveCallBar
-          v-if="activeCall"
-          :active-call="activeCall"
-          :call-duration="callDuration"
-          :connection-state="callConnectionState"
-          :chat-list-open="chatListOpen"
-          :current-conversation-id="currentConversationId"
-          :is-muted="isMuted"
-          :is-speaking="isSpeaking"
-          @return-to-chat="returnToActiveCallChat"
-          @hangup="onHangupCall"
-          @toggle-mute="call.toggleMute"
-        />
-      </transition>
+      <CallManager
+        :chat-list-open="chatListOpen"
+        :current-conversation-id="currentConversationId"
+        @return-to-chat="returnToActiveCallChat"
+      />
 
       <div class="messenger-container">
         <!-- Left Panel: Chat List -->
@@ -1046,7 +1009,8 @@ onBeforeUnmount(() => {
           :is-typing="Boolean(currentConversationId && typingUsers[currentConversationId])"
           :first-unread-message-id="firstUnreadMessageId"
           @back="onBackFromChat"
-          @start-call="onStartCall"
+          @start-call="onStartCall('audio')"
+          @start-video-call="onStartCall('video')"
           @load-older="onLoadOlder"
           @open-message-menu="(ev, m) => msgs.openMessageContextMenu(ev, m)"
           @close-message-menu="msgs.closeMessageContextMenu"
@@ -1075,24 +1039,6 @@ onBeforeUnmount(() => {
         @close="closeProfileModal"
         @logout="onLogout"
       />
-
-      <!-- Call Modals -->
-      <transition name="call-modal">
-        <IncomingCallModal
-          v-if="incomingCall"
-          :incoming-call="incomingCall"
-          @accept="onAcceptCall"
-          @reject="onRejectCall"
-        />
-      </transition>
-
-      <transition name="call-modal">
-        <OutgoingCallModal
-          v-if="outgoingCall"
-          :outgoing-call="outgoingCall"
-          @cancel="onHangupCall"
-        />
-      </transition>
     </div>
 
     <!-- Global Toast & Confirmation Modal -->
