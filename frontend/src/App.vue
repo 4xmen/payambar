@@ -4,6 +4,7 @@ import type { Conversation, Message, SearchUser } from './types';
 import { API_URL, setUnauthorizedHandler } from './services/api';
 import { unreadIncomingIds } from './services/messages';
 import { findByUserId, markConversationRead } from './services/conversations';
+import { unsubscribePush } from './services/push';
 
 import { useAuth } from './composables/useAuth';
 import { useConversations } from './composables/useConversations';
@@ -41,6 +42,7 @@ const ws = useAppWebSocket({
   onIncomingMessageScroll: () => {
     chatPanelRef.value?.scrollToBottom();
   },
+  onSaveCallLog: saveCallLog,
 });
 
 // Network Status Composable
@@ -169,13 +171,11 @@ async function onSelectConversation(conv: Conversation) {
 // Sending Messages
 async function onSendMessage() {
   const content = (messageText.value || '').trim();
-  if (
-    !content ||
-    !currentConversationId.value ||
-    !userId.value ||
-    !token.value ||
-    !wsConnected.value
-  ) {
+  if (!content || !currentConversationId.value || !userId.value || !token.value) {
+    return;
+  }
+  if (!wsConnected.value) {
+    toast.showToast('اتصال برقرار نیست؛ ارسال پیام ممکن نیست', 'warning');
     return;
   }
 
@@ -600,29 +600,27 @@ function parseCallQueryParams() {
   const params = new URLSearchParams(window.location.search);
   const callFrom = params.get('call_from');
   const isAutoAnswer = params.get('auto_answer') === '1';
+  const sharedParts = [params.get('title'), params.get('text'), params.get('url')]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+
+  if (sharedParts.length > 0 && !messageText.value.trim()) {
+    messageText.value = sharedParts.join('\n');
+  }
 
   if (callFrom) {
     const callerId = Number(callFrom);
-    if (callerId) {
-      if (isAutoAnswer) {
-        handleAutoAnswer(callerId);
-      } else {
-        if (!call.activeCall.value && !incomingCall.value) {
-          const found = findByUserId(conversations.value, callerId);
-          call.setIncomingCall(
-            {
-              sender_id: callerId,
-              username: found?.username || `user_${callerId}`,
-              displayName: found?.display_name || `کاربر ${callerId}`,
-              avatar_url: found?.avatar_url || null,
-            },
-            ws.sendWsJson
-          );
-        }
-      }
+    if (callerId && isAutoAnswer) {
+      handleAutoAnswer(callerId);
     }
+  }
+
+  if (callFrom || params.has('auto_answer') || sharedParts.length > 0 || params.has('title') || params.has('text') || params.has('url')) {
     params.delete('call_from');
     params.delete('auto_answer');
+    params.delete('title');
+    params.delete('text');
+    params.delete('url');
     const newSearch = params.toString();
     const newPath = window.location.pathname + (newSearch ? `?${newSearch}` : '') + window.location.hash;
     window.history.replaceState(window.history.state, '', newPath);
@@ -802,6 +800,13 @@ function resetAuthenticatedState() {
 }
 
 function onLogout() {
+  const currentToken = token.value;
+  if (currentToken) {
+    unsubscribePush(API_URL, currentToken).catch(() => {});
+  }
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem('pushNotificationsEnabled');
+  }
   auth.clearAuth();
   resetAuthenticatedState();
   if (typeof window !== 'undefined' && window.location.pathname !== '/') {

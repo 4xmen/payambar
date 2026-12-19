@@ -11,6 +11,7 @@ build-frontend:
 	$(eval BUILD_HASH := $(shell find frontend/dist -type f -exec shasum -a 256 {} + | shasum -a 256 | cut -c1-12))
 	sed -i.bak "s/__BUILD_HASH__/$(BUILD_HASH)/g" cmd/payambar/static/sw.js cmd/payambar/static/index.html 2>/dev/null || true
 	rm -f cmd/payambar/static/*.bak
+	cd cmd/payambar/static && node -e 'const fs=require("fs");const files=fs.existsSync("assets")?fs.readdirSync("assets").map(f=>"/assets/"+f):[];const sw=fs.readFileSync("sw.js","utf8").replace("/*__PRECACHE_ASSETS__*/",files.map(f=>JSON.stringify(f)).join(", "));fs.writeFileSync("sw.js",sw);'
 	@echo "Frontend built in cmd/payambar/static/ (hash: $(BUILD_HASH))"
 
 # Version defaults to 'dev'; override with: make build-backend VERSION=v1.2.0

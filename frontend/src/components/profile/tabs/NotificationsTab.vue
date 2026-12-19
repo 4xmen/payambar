@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useAuth } from '../../../composables/useAuth';
 import { useToast } from '../../../composables/useToast';
 import { subscribePush, unsubscribePush } from '../../../services/push';
@@ -13,6 +13,26 @@ const pushNotificationsEnabled = ref<boolean>(
 );
 
 const pushSupported = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window;
+
+onMounted(async () => {
+  if (!pushSupported) return;
+  try {
+    const granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    const active = granted && Boolean(sub);
+    pushNotificationsEnabled.value = active;
+    if (typeof localStorage !== 'undefined') {
+      if (active) {
+        localStorage.setItem('pushNotificationsEnabled', 'true');
+      } else {
+        localStorage.removeItem('pushNotificationsEnabled');
+      }
+    }
+  } catch {
+    pushNotificationsEnabled.value = false;
+  }
+});
 
 async function togglePushNotifications() {
   if (!token.value) return;

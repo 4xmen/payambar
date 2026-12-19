@@ -13,6 +13,7 @@ import { useToast } from './useToast';
 
 export interface AppWebSocketOptions {
   onIncomingMessageScroll?: () => void;
+  onSaveCallLog?: (otherUserId: number, text: string) => void;
 }
 
 const serverOffline = ref<boolean>(false);
@@ -172,7 +173,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       if (call.pendingAutoAnswer.value) {
         call.pendingAutoAnswer.value = false;
         nextTick(() => {
-          call.acceptCall(sendWsJson);
+          call.acceptCall(sendWsJson, options?.onSaveCallLog);
         });
       }
     } else if (data.type === 'call_ringing') {

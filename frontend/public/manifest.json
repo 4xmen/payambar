@@ -5,7 +5,7 @@
   "start_url": "/",
   "display": "standalone",
   "scope": "/",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "background_color": "#0f1117",
   "theme_color": "#0f1117",
   "dir": "rtl",
@@ -60,5 +60,14 @@
     }
   ],
   "categories": ["productivity", "social"],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
   "prefer_related_applications": false
 }

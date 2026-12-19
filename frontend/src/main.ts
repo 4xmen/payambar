@@ -1,18 +1,50 @@
-import { createApp } from 'vue';
+import { createApp, watch } from 'vue';
 import App from './App.vue';
 import '../styles.css';
+import { useCall } from './composables/useCall';
+import { useMessages } from './composables/useMessages';
 
 const app = createApp(App);
 app.mount('#app');
 
-// Register Service Worker for PWA
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let refreshing = false;
+  let pendingReload = false;
 
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
+  const { activeCall, incomingCall, outgoingCall } = useCall();
+  const { recordingVoice, sendingVoice } = useMessages();
+
+  const isBusyForReload = () =>
+    Boolean(
+      activeCall.value ||
+        incomingCall.value ||
+        outgoingCall.value ||
+        recordingVoice.value ||
+        sendingVoice.value
+    );
+
+  const triggerReload = () => {
     if (refreshing) return;
     refreshing = true;
     window.location.reload();
+  };
+
+  watch(
+    [activeCall, incomingCall, outgoingCall, recordingVoice, sendingVoice],
+    () => {
+      if (pendingReload && !isBusyForReload()) {
+        pendingReload = false;
+        triggerReload();
+      }
+    }
+  );
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (isBusyForReload()) {
+      pendingReload = true;
+      return;
+    }
+    triggerReload();
   });
 
   const sendSkipWaiting = (registration: ServiceWorkerRegistration) => {

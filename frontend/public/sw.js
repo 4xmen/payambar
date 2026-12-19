@@ -16,6 +16,7 @@ const PRECACHE_URLS = [
   '/apple-touch-icon.png',
   '/fonts/vazirmatn-arabic.woff2',
   '/fonts/vazirmatn-latin.woff2',
+  /*__PRECACHE_ASSETS__*/
 ];
 
 // ── Install: precache shell assets safely ───────────────────────────────────
