@@ -25,7 +25,13 @@ let searchTimeout: any = null;
 
 const DEBOUNCE_MS = 350;
 const MIN_QUERY = 3;
-const { isClosing, openDialog, closeDialog: closeModal } = useDialog(dialogRef, () => emit('close'));
+const {
+  isClosing,
+  openDialog,
+  closeDialog: closeModal,
+  onDialogPointerDown,
+  onDialogClick,
+} = useDialog(dialogRef, () => emit('close'));
 
 onMounted(() => {
   if (props.isOpen) {
@@ -60,13 +66,6 @@ watch(
 
 function handleNativeClose() {
   emit('close');
-}
-
-function handleBackdropClick(e: MouseEvent) {
-  // Native HTML <dialog> backdrop click: event.target is the dialog element itself
-  if (dialogRef.value && e.target === dialogRef.value) {
-    closeModal();
-  }
 }
 
 function onInput() {
@@ -116,22 +115,22 @@ function selectSearchedUser(user: SearchUser) {
   <dialog
     id="new-chat-modal"
     ref="dialogRef"
+    closedby="any"
     :class="['modal', { 'modal-closing': isClosing }]"
     aria-labelledby="new-chat-title"
     @cancel.prevent="closeModal"
     @close="handleNativeClose"
-    @click="handleBackdropClick"
+    @pointerdown="onDialogPointerDown"
+    @click="onDialogClick($event, closeModal)"
   >
     <div class="modal-content" tabindex="-1" autofocus>
       <header class="modal-header">
         <h3 id="new-chat-title">گفتگوی جدید</h3>
-        <form method="dialog">
-          <button type="submit" class="close-btn" aria-label="بستن">
-            <svg class="icon-svg" viewBox="0 0 24 24">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </form>
+        <button type="button" class="close-btn" aria-label="بستن" @click="closeModal">
+          <svg class="icon-svg" viewBox="0 0 24 24">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
       </header>
 
       <div class="search-user-container">

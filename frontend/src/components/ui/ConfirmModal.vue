@@ -6,7 +6,13 @@ import { useDialog } from '../../composables/useDialog';
 const { state, handleConfirm, handleCancel } = useConfirm();
 const dialogRef = ref<HTMLDialogElement | null>(null);
 const confirmBtnRef = ref<HTMLButtonElement | null>(null);
-const { isClosing, openDialog, closeDialog } = useDialog(dialogRef);
+const {
+  isClosing,
+  openDialog,
+  closeDialog,
+  onDialogPointerDown,
+  onDialogClick,
+} = useDialog(dialogRef);
 
 onMounted(() => {
   if (state.value.isOpen) {
@@ -31,8 +37,8 @@ watch(
   }
 );
 
-function handleBackdropClick(e: MouseEvent) {
-  if (dialogRef.value && e.target === dialogRef.value) {
+function handleNativeClose() {
+  if (state.value.isOpen) {
     handleCancel();
   }
 }
@@ -42,10 +48,13 @@ function handleBackdropClick(e: MouseEvent) {
   <dialog
     id="confirm-modal"
     ref="dialogRef"
+    closedby="any"
     :class="['modal confirm-modal-dialog', { 'modal-closing': isClosing }]"
     aria-labelledby="confirm-modal-title"
     @cancel.prevent="handleCancel"
-    @click="handleBackdropClick"
+    @close="handleNativeClose"
+    @pointerdown="onDialogPointerDown"
+    @click="onDialogClick($event, handleCancel)"
   >
     <div class="confirm-modal-card" tabindex="-1">
       <div class="confirm-modal-header">

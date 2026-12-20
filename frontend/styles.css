@@ -740,7 +740,8 @@ div.modal {
     position: fixed;
     inset: 0;
     background: rgba(15, 23, 42, 0.45);
-    backdrop-filter: blur(4px);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -753,7 +754,6 @@ div.modal {
     max-height: 100%;
     margin: 0;
     overflow: hidden;
-    animation: modalFadeIn 0.2s var(--ease-out);
 }
 
 dialog.modal {
@@ -770,66 +770,56 @@ dialog.modal {
     display: none;
     align-items: center;
     justify-content: center;
-    background: rgba(15, 23, 42, 0);
-    backdrop-filter: blur(0px);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     opacity: 0;
-    transition: opacity 0.2s var(--ease-out),
-                background 0.2s var(--ease-out),
-                backdrop-filter 0.2s var(--ease-out),
-                -webkit-backdrop-filter 0.2s var(--ease-out),
-                overlay 0.2s var(--ease-out) allow-discrete,
-                display 0.2s var(--ease-out) allow-discrete;
+    transition-property: opacity, display, overlay;
+    transition-duration: 0.2s;
+    transition-timing-function: var(--ease-out);
     transition-behavior: allow-discrete;
+}
+
+dialog.modal:modal {
+    overscroll-behavior: contain;
 }
 
 dialog.modal[open] {
     display: flex;
     opacity: 1;
-    background: rgba(15, 23, 42, 0.45);
-    backdrop-filter: blur(4px);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     z-index: 1000;
-    animation: modalFadeIn 0.2s var(--ease-out);
 }
 
 @starting-style {
     dialog.modal[open] {
         opacity: 0;
-        background: rgba(15, 23, 42, 0);
-        backdrop-filter: blur(0px);
     }
 }
 
 dialog.modal::backdrop {
-    background: rgba(15, 23, 42, 0);
-    backdrop-filter: blur(0px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(15, 23, 42, 0.45);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     opacity: 0;
-    transition: opacity 0.2s var(--ease-out),
-                background 0.2s var(--ease-out),
-                backdrop-filter 0.2s var(--ease-out),
-                -webkit-backdrop-filter 0.2s var(--ease-out),
-                overlay 0.2s var(--ease-out) allow-discrete,
-                display 0.2s var(--ease-out) allow-discrete;
+    transition-property: opacity, display, overlay;
+    transition-duration: 0.2s;
+    transition-timing-function: var(--ease-out);
     transition-behavior: allow-discrete;
 }
 
 dialog.modal[open]::backdrop {
     opacity: 1;
-    background: rgba(15, 23, 42, 0.45);
-    backdrop-filter: blur(4px);
-    animation: modalFadeIn 0.2s var(--ease-out);
 }
 
 @starting-style {
     dialog.modal[open]::backdrop {
         opacity: 0;
-        background: rgba(15, 23, 42, 0);
-        backdrop-filter: blur(0px);
     }
-}
-
-@keyframes modalFadeIn {
-    from { opacity: 0; }
-    to { opacity: 1; }
 }
 
 .modal-card,
@@ -837,14 +827,13 @@ dialog.modal[open]::backdrop {
     background: var(--surface);
     border-radius: var(--radius-lg);
     width: min(480px, 100%);
-    max-height: 88vh;
+    max-height: min(88dvh, 720px);
     box-shadow: var(--shadow-2xl);
     border: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    animation: modalScaleIn 0.25s var(--ease-out);
-    transition: transform 0.2s var(--ease-out), opacity 0.2s var(--ease-out);
+    transition: transform 0.22s var(--ease-out), opacity 0.2s var(--ease-out);
 }
 
 dialog.modal:not([open]) .modal-card,
@@ -869,36 +858,16 @@ dialog.modal[open] .modal-content {
 
 dialog.modal.modal-closing {
     opacity: 0 !important;
-    background: rgba(15, 23, 42, 0) !important;
-    backdrop-filter: blur(0px) !important;
-    -webkit-backdrop-filter: blur(0px) !important;
+}
+
+dialog.modal.modal-closing::backdrop {
+    opacity: 0 !important;
 }
 
 dialog.modal.modal-closing .modal-card,
 dialog.modal.modal-closing .modal-content {
     opacity: 0 !important;
     transform: scale(0.96) translateY(8px) !important;
-}
-
-@supports (transition-behavior: allow-discrete) {
-    dialog.modal[open] {
-        animation: none;
-    }
-    dialog.modal[open] .modal-card,
-    dialog.modal[open] .modal-content {
-        animation: none;
-    }
-}
-
-@keyframes modalScaleIn {
-    from {
-        opacity: 0;
-        transform: scale(0.96) translateY(8px);
-    }
-    to {
-        opacity: 1;
-        transform: scale(1) translateY(0);
-    }
 }
 
 .modal-header {
@@ -2202,8 +2171,27 @@ dialog.modal.modal-closing .modal-content {
    PROFILE MODAL SPECIFICS
    ========================================================================== */
 .profile-modal-sheet {
-    max-height: 90vh;
+    width: min(520px, 100%);
+    min-height: min(520px, 85dvh);
+    max-height: min(88dvh, 660px);
     outline: none;
+}
+
+.profile-modal-header {
+    padding: 0.9rem 1.25rem;
+}
+
+.profile-modal-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.profile-modal-subtitle {
+    font-size: var(--font-xs);
+    font-weight: 500;
+    color: var(--muted);
 }
 
 .profile-tabs {
@@ -2213,6 +2201,7 @@ dialog.modal.modal-closing .modal-content {
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
     background: var(--surface-muted);
+    flex-shrink: 0;
 }
 
 .profile-tabs button {
@@ -2220,17 +2209,38 @@ dialog.modal.modal-closing .modal-content {
     background: transparent;
     color: var(--muted);
     border-radius: var(--radius-xs);
-    padding: 0.45rem 0.2rem;
+    padding: 0.45rem 0.25rem;
+    min-height: 40px;
     font-weight: 600;
-    font-size: 0.8125rem;
+    font-size: 0.78125rem;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     white-space: nowrap;
     text-align: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+}
+
+.profile-tab-icon {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
 }
 
 .profile-tabs button:hover {
     color: var(--ink);
+}
+
+.profile-tabs button:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 1px;
 }
 
 .profile-tabs button.active {
@@ -2241,25 +2251,32 @@ dialog.modal.modal-closing .modal-content {
 }
 
 .profile-modal-content {
-    padding: var(--space-5) var(--space-6);
+    padding: var(--space-5);
     overflow-y: auto;
     flex: 1 1 auto;
     min-height: 0;
 }
 
-.profile-avatar-section {
+.profile-tab-content {
     display: flex;
     flex-direction: column;
+    gap: var(--space-4);
+}
+
+.profile-identity-card {
+    display: flex;
     align-items: center;
-    gap: var(--space-2);
-    margin-bottom: var(--space-5);
-    padding-bottom: var(--space-5);
-    border-bottom: 1px solid var(--border);
+    gap: var(--space-4);
+    padding: var(--space-4);
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
 }
 
 .profile-avatar-large {
-    width: 80px;
-    height: 80px;
+    width: 72px;
+    height: 72px;
+    flex-shrink: 0;
     border-radius: var(--radius-full);
     background: var(--avatar-bg);
     color: var(--avatar-text);
@@ -2267,61 +2284,108 @@ dialog.modal.modal-closing .modal-content {
     align-items: center;
     justify-content: center;
     font-weight: 700;
-    font-size: 1.875rem;
-    overflow: hidden;
+    font-size: 1.625rem;
+    overflow: visible;
     position: relative;
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-sm);
     border: 2px solid var(--avatar-border);
     cursor: pointer;
-    transition: transform 0.2s ease;
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
     padding: 0;
     font-family: inherit;
 }
 
+.profile-avatar-large .avatar-img-large {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: var(--radius-full);
+}
+
 .profile-avatar-large:hover,
 .profile-avatar-large:focus-visible {
-    transform: scale(1.04);
-    outline: 2px solid var(--primary);
+    transform: scale(1.03);
+    box-shadow: var(--shadow-md);
+    outline: 2px solid var(--ink);
     outline-offset: 2px;
 }
 
-.avatar-edit-overlay {
+.avatar-camera-badge {
     position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 28px;
-    background: rgba(0, 0, 0, 0.6);
+    bottom: -2px;
+    left: -2px;
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-full);
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #ffffff;
-    opacity: 0;
-    transition: opacity 0.15s ease;
 }
 
-.profile-avatar-large:hover .avatar-edit-overlay,
-.profile-avatar-large:focus-visible .avatar-edit-overlay {
-    opacity: 1;
+.profile-identity-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+    min-width: 0;
+    flex: 1;
 }
 
 .profile-avatar-name {
     font-weight: 700;
     font-size: 1.0625rem;
     color: var(--ink);
-    margin-top: 0.25rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
-.avatar-upload-status {
-    font-size: 0.8125rem;
+.profile-username-badge {
+    font-size: var(--font-xs);
+    font-weight: 600;
     color: var(--muted);
-    font-weight: 500;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-full);
+}
+
+.profile-avatar-hint,
+.avatar-upload-status {
+    font-size: var(--font-xs);
+    color: var(--muted);
+    margin-top: 0.15rem;
+}
+
+.settings-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--space-4);
+}
+
+.settings-section-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.settings-section-subtitle {
+    margin: 0;
+    font-size: var(--font-xs);
+    color: var(--muted);
+    line-height: 1.5;
 }
 
 .profile-section {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: var(--space-4);
 }
 
 .profile-form-group {
@@ -2333,7 +2397,7 @@ dialog.modal.modal-closing .modal-content {
 .profile-form-group label {
     font-weight: 600;
     font-size: 0.8125rem;
-    color: var(--muted);
+    color: var(--ink-secondary);
 }
 
 .profile-form-group input {
@@ -2352,20 +2416,63 @@ dialog.modal.modal-closing .modal-content {
     box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
 }
 
+[data-theme="dark"] .profile-form-group input:focus {
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.1);
+}
+
 .profile-form-group input:disabled {
     background: var(--surface-muted);
     color: var(--muted);
     cursor: not-allowed;
 }
 
-.push-toggle-group {
-    flex-direction: row !important;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.75rem 0;
+.field-caption {
+    font-size: var(--font-xs);
+    color: var(--muted);
+    margin-top: 0.1rem;
 }
 
-/* Toggle Switch */
+.push-toggle-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+}
+
+.push-toggle-info {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.settings-icon-badge {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.push-toggle-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.push-toggle-text label {
+    font-weight: 600;
+    font-size: var(--font-base);
+    color: var(--ink);
+    cursor: pointer;
+}
+
 .toggle-switch {
     position: relative;
     display: inline-block;
@@ -2403,41 +2510,82 @@ dialog.modal.modal-closing .modal-content {
 }
 
 .toggle-switch input:checked + .toggle-slider {
-    background: var(--ink);
+    background: var(--btn-primary-bg);
+}
+
+.toggle-switch input:focus-visible + .toggle-slider {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
 }
 
 .toggle-switch input:checked + .toggle-slider::before {
     transform: translateX(-20px);
 }
 
-/* Account & Danger Zone */
+.account-session-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+}
+
+.account-session-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.account-card-title {
+    font-size: var(--font-base);
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.account-card-desc {
+    font-size: var(--font-xs);
+    color: var(--muted);
+}
+
+.account-danger-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    border-color: var(--danger-border);
+    background: var(--surface);
+}
+
+.danger-title {
+    color: var(--danger-text);
+}
+
 .btn-logout-inline {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    padding: 0.55rem 1rem;
-    background: var(--danger-bg);
-    border: 1px solid var(--danger-border);
+    padding: 0.55rem 0.95rem;
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    color: var(--danger-text);
+    color: var(--ink);
     font-size: 0.875rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s ease;
-    align-self: flex-start;
+    transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .btn-logout-inline:hover {
-    background: var(--danger-border);
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
 }
 
 .danger-text {
     color: var(--danger-text);
     font-size: 0.84375rem;
-    line-height: 1.5;
+    line-height: 1.55;
     background: var(--danger-bg);
     border: 1px solid var(--danger-border);
-    padding: 0.75rem 1rem;
+    padding: 0.75rem 0.95rem;
     border-radius: var(--radius-sm);
 }
 
@@ -2457,7 +2605,6 @@ dialog.modal.modal-closing .modal-content {
     box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12);
 }
 
-/* Appearance Section & Theme Selector */
 .appearance-section {
     display: flex;
     flex-direction: column;
@@ -2466,22 +2613,21 @@ dialog.modal.modal-closing .modal-content {
 
 .appearance-title {
     font-size: var(--font-base);
-    font-weight: 600;
+    font-weight: 700;
     color: var(--ink);
-    margin-bottom: 0.25rem;
 }
 
 .theme-options-list {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 0.65rem;
 }
 
 .theme-option-card {
     display: flex;
     align-items: center;
     gap: 0.875rem;
-    padding: 0.875rem 1rem;
+    padding: 0.85rem 1rem;
     border-radius: var(--radius-md);
     background: var(--surface);
     border: 1.5px solid var(--border);
@@ -2546,35 +2692,70 @@ dialog.modal.modal-closing .modal-content {
     margin-top: 0.15rem;
 }
 
-.theme-option-icon {
-    color: var(--muted);
+.theme-preview-swatch {
+    width: 44px;
+    height: 30px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-strong);
+    padding: 5px;
     display: flex;
-    align-items: center;
+    flex-direction: column;
     justify-content: center;
+    gap: 4px;
+    flex-shrink: 0;
 }
 
-.theme-option-card.selected .theme-option-icon {
-    color: var(--ink);
+.theme-preview-swatch .swatch-bar {
+    height: 4px;
+    width: 100%;
+    border-radius: 2px;
+}
+
+.theme-preview-swatch .swatch-bar.short {
+    width: 65%;
+}
+
+.theme-preview-swatch.swatch-light {
+    background: #ffffff;
+    border-color: #d6d3cb;
+}
+
+.theme-preview-swatch.swatch-light .swatch-bar {
+    background: #27272a;
+}
+
+.theme-preview-swatch.swatch-dark {
+    background: #181a20;
+    border-color: #383d4c;
+}
+
+.theme-preview-swatch.swatch-dark .swatch-bar {
+    background: #e4e4e7;
+}
+
+.theme-preview-swatch.swatch-auto {
+    background: linear-gradient(135deg, #ffffff 50%, #181a20 50%);
+}
+
+.theme-preview-swatch.swatch-auto .swatch-bar {
+    background: #71717a;
 }
 
 .about-section {
     align-items: center;
     text-align: center;
-    padding: 1.5rem 0;
-    gap: 0.75rem;
+    padding: 1rem 0;
+    gap: 0.65rem;
 }
 
 .about-logo {
-    width: 56px;
-    height: 56px;
+    width: 60px;
+    height: 60px;
     border-radius: var(--radius-md);
     display: grid;
     place-items: center;
-    background: var(--avatar-bg);
-    color: var(--avatar-text);
-    border: 1px solid var(--avatar-border);
-    font-weight: 700;
-    font-size: 1.5rem;
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
 }
 
@@ -2586,15 +2767,47 @@ dialog.modal.modal-closing .modal-content {
 
 .about-version {
     color: var(--muted);
-    font-size: 0.875rem;
-    font-weight: 500;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    padding: 0.15rem 0.7rem;
+    border-radius: var(--radius-full);
+}
+
+.about-desc {
+    color: var(--ink-secondary);
+    font-size: 0.90625rem;
+    line-height: 1.6;
+    max-width: 36ch;
+    margin: 0.25rem 0;
+}
+
+.about-features-list {
+    width: 100%;
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    text-align: right;
+}
+
+.about-features-list li {
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.65rem 0.9rem;
+    font-size: var(--font-sm);
+    color: var(--ink-secondary);
 }
 
 .profile-modal-footer {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    padding: var(--space-4) var(--space-6);
+    padding: var(--space-3) var(--space-5);
     border-top: 1px solid var(--border);
     background: var(--surface-muted);
     flex-shrink: 0;
@@ -2606,11 +2819,6 @@ dialog.modal.modal-closing .modal-content {
     justify-content: flex-end;
     gap: var(--space-3);
     width: 100%;
-}
-
-.profile-footer-actions form {
-    margin: 0;
-    display: inline-flex;
 }
 
 /* --- New Chat / User Search --- */
@@ -3013,6 +3221,7 @@ dialog.confirm-modal-dialog {
     inset: 0;
     border: none;
     margin: 0;
+    padding: 1rem;
     width: 100%;
     height: 100%;
     max-width: 100%;
@@ -3021,17 +3230,18 @@ dialog.confirm-modal-dialog {
     display: none;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0);
-    backdrop-filter: blur(0px);
-    -webkit-backdrop-filter: blur(0px);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     opacity: 0;
-    transition: opacity 0.2s var(--ease-out),
-                background 0.2s var(--ease-out),
-                backdrop-filter 0.2s var(--ease-out),
-                -webkit-backdrop-filter 0.2s var(--ease-out),
-                overlay 0.2s var(--ease-out) allow-discrete,
-                display 0.2s var(--ease-out) allow-discrete;
+    transition-property: opacity, display, overlay;
+    transition-duration: 0.2s;
+    transition-timing-function: var(--ease-out);
     transition-behavior: allow-discrete;
+}
+
+dialog.confirm-modal-dialog:modal {
+    overscroll-behavior: contain;
 }
 
 dialog.confirm-modal-dialog[open] {
@@ -3041,47 +3251,37 @@ dialog.confirm-modal-dialog[open] {
     padding: 1rem;
     z-index: 10000;
     opacity: 1;
-    background: rgba(0, 0, 0, 0.65);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
 @starting-style {
     dialog.confirm-modal-dialog[open] {
         opacity: 0;
-        background: rgba(0, 0, 0, 0);
-        backdrop-filter: blur(0px);
-        -webkit-backdrop-filter: blur(0px);
     }
 }
 
 dialog.confirm-modal-dialog::backdrop {
-    background: rgba(0, 0, 0, 0);
-    backdrop-filter: blur(0px);
-    -webkit-backdrop-filter: blur(0px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(0, 0, 0, 0.56);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
     opacity: 0;
-    transition: opacity 0.2s var(--ease-out),
-                background 0.2s var(--ease-out),
-                backdrop-filter 0.2s var(--ease-out),
-                -webkit-backdrop-filter 0.2s var(--ease-out),
-                overlay 0.2s var(--ease-out) allow-discrete,
-                display 0.2s var(--ease-out) allow-discrete;
+    transition-property: opacity, display, overlay;
+    transition-duration: 0.2s;
+    transition-timing-function: var(--ease-out);
     transition-behavior: allow-discrete;
 }
 
 dialog.confirm-modal-dialog[open]::backdrop {
     opacity: 1;
-    background: rgba(0, 0, 0, 0.65);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
 }
 
 @starting-style {
     dialog.confirm-modal-dialog[open]::backdrop {
         opacity: 0;
-        background: rgba(0, 0, 0, 0);
-        backdrop-filter: blur(0px);
-        -webkit-backdrop-filter: blur(0px);
     }
 }
 
@@ -3098,7 +3298,7 @@ dialog.confirm-modal-dialog[open]::backdrop {
     gap: 0.85rem;
     direction: rtl;
     text-align: right;
-    transition: transform 0.2s var(--ease-out), opacity 0.2s var(--ease-out);
+    transition: transform 0.22s var(--ease-out), opacity 0.2s var(--ease-out);
 }
 
 dialog.confirm-modal-dialog:not([open]) .confirm-modal-card {
@@ -3120,23 +3320,15 @@ dialog.confirm-modal-dialog[open] .confirm-modal-card {
 
 dialog.confirm-modal-dialog.modal-closing {
     opacity: 0 !important;
-    background: rgba(0, 0, 0, 0) !important;
-    backdrop-filter: blur(0px) !important;
-    -webkit-backdrop-filter: blur(0px) !important;
+}
+
+dialog.confirm-modal-dialog.modal-closing::backdrop {
+    opacity: 0 !important;
 }
 
 dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
     opacity: 0 !important;
     transform: scale(0.96) translateY(8px) !important;
-}
-
-@supports (transition-behavior: allow-discrete) {
-    dialog.confirm-modal-dialog[open] {
-        animation: none;
-    }
-    dialog.confirm-modal-dialog[open] .confirm-modal-card {
-        animation: none;
-    }
 }
 
 .confirm-modal-title {
@@ -3519,15 +3711,25 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
     }
 
     .profile-tabs {
-        padding: 0.35rem 0.25rem;
+        padding: 0.35rem;
         gap: 3px;
         grid-template-columns: repeat(5, 1fr);
     }
 
     .profile-tabs button {
+        flex-direction: column;
+        gap: 2px;
         font-size: 0.72rem;
-        padding: 0.4rem 0.1rem;
-        white-space: nowrap;
+        padding: 0.4rem 0.15rem;
+        min-height: 44px;
+    }
+
+    .profile-modal-sheet {
+        min-height: 0;
+    }
+
+    .profile-modal-content {
+        padding: var(--space-4);
     }
 
     .auth-card {
@@ -3535,7 +3737,6 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
         margin: 0 0.5rem;
     }
 
-    div.modal,
     dialog.modal[open] {
         align-items: flex-end;
         padding: 0;
@@ -3547,36 +3748,30 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
         padding: 1rem;
     }
 
-    .modal-card,
-    .modal-content {
+    dialog.modal .modal-content {
         border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-        max-height: 80vh;
+        max-height: 85dvh;
         width: 100%;
-        animation: modalSlideUp 0.28s var(--ease-out);
     }
 
-    dialog.modal:not([open]) .modal-card,
     dialog.modal:not([open]) .modal-content {
         transform: translateY(100%);
         opacity: 0;
     }
 
-    dialog.modal[open] .modal-card,
     dialog.modal[open] .modal-content {
         transform: translateY(0);
         opacity: 1;
-        transition: transform 0.28s var(--ease-out), opacity 0.28s var(--ease-out);
+        transition: transform 0.26s var(--ease-out), opacity 0.22s var(--ease-out);
     }
 
     @starting-style {
-        dialog.modal[open] .modal-card,
         dialog.modal[open] .modal-content {
             transform: translateY(100%);
             opacity: 0;
         }
     }
 
-    dialog.modal.modal-closing .modal-card,
     dialog.modal.modal-closing .modal-content {
         transform: translateY(100%) !important;
         opacity: 0 !important;
@@ -3584,15 +3779,6 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
 
     .profile-modal-footer {
         padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
-    }
-
-    @keyframes modalSlideUp {
-        from {
-            transform: translateY(100%);
-        }
-        to {
-            transform: translateY(0);
-        }
     }
 
     .message:hover .message-menu-btn,
@@ -3648,11 +3834,33 @@ dialog.confirm-modal-dialog.modal-closing .confirm-modal-card {
 
 .modal-fade-enter-active,
 .modal-fade-leave-active {
-    transition: opacity 0.2s ease;
+    transition: opacity 0.22s var(--ease-out);
+}
+.modal-fade-enter-active .modal-card,
+.modal-fade-leave-active .modal-card {
+    transition: transform 0.22s var(--ease-out), opacity 0.22s var(--ease-out);
 }
 .modal-fade-enter-from,
 .modal-fade-leave-to {
     opacity: 0;
+}
+.modal-fade-enter-from .modal-card,
+.modal-fade-leave-to .modal-card {
+    transform: scale(0.96) translateY(8px);
+    opacity: 0;
+}
+
+.tab-switch-enter-active,
+.tab-switch-leave-active {
+    transition: opacity 0.14s var(--ease-out), transform 0.14s var(--ease-out);
+}
+.tab-switch-enter-from {
+    opacity: 0;
+    transform: translateY(4px);
+}
+.tab-switch-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
 }
 
 .fade-enter-active,

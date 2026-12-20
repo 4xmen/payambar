@@ -1,50 +1,136 @@
-import { ref, type Ref } from 'vue';
+import { shallowRef, type Ref } from 'vue';
+
+let cachedDisplayTransitionSupport: boolean | undefined;
+
+function canTransitionDisplay(): boolean {
+  if (cachedDisplayTransitionSupport !== undefined) {
+    return cachedDisplayTransitionSupport;
+  }
+  if (
+    typeof window === 'undefined' ||
+    !window.CSS ||
+    typeof window.CSS.supports !== 'function' ||
+    !window.CSS.supports('transition-behavior', 'allow-discrete') ||
+    !document.body
+  ) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  cachedDisplayTransitionSupport = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return cachedDisplayTransitionSupport;
+}
+
+function canTransitionTopLayer(): boolean {
+  if (typeof window === 'undefined' || !window.CSS || typeof window.CSS.supports !== 'function') {
+    return false;
+  }
+  return (
+    window.CSS.supports('overlay', 'auto') &&
+    window.CSS.supports('transition-behavior', 'allow-discrete') &&
+    canTransitionDisplay()
+  );
+}
+
+function isPointerOutsideDialogContent(dialog: HTMLDialogElement, event: MouseEvent): boolean {
+  if (event.target !== dialog) {
+    return false;
+  }
+  const content = dialog.firstElementChild as HTMLElement | null;
+  if (!content) {
+    return true;
+  }
+  const rect = content.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) {
+    return true;
+  }
+  return (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  );
+}
 
 export function useDialog(
   dialogRef: Ref<HTMLDialogElement | null>,
   onFallbackClose?: () => void
 ) {
-  const isClosing = ref(false);
+  const isClosing = shallowRef(false);
+  let closeTimer: ReturnType<typeof setTimeout> | null = null;
+  let pressedOnBackdrop = false;
+
+  function clearCloseTimer() {
+    if (closeTimer) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
+  }
+
+  function finishClose() {
+    clearCloseTimer();
+    const el = dialogRef.value;
+    if (el) {
+      if (typeof el.close === 'function' && el.open) {
+        el.close();
+      }
+      el.removeAttribute('open');
+    }
+    isClosing.value = false;
+  }
 
   function openDialog() {
+    clearCloseTimer();
     isClosing.value = false;
-    if (dialogRef.value && !dialogRef.value.open) {
-      if (typeof dialogRef.value.showModal === 'function') {
-        dialogRef.value.showModal();
+    pressedOnBackdrop = false;
+    const el = dialogRef.value;
+    if (!el) return;
+    if (!el.open && !el.hasAttribute('open')) {
+      if (typeof el.showModal === 'function') {
+        el.showModal();
+      } else {
+        el.setAttribute('open', '');
       }
-      dialogRef.value.setAttribute('open', '');
     }
   }
 
   function closeDialog() {
-    if (dialogRef.value?.open || dialogRef.value?.hasAttribute('open')) {
-      const supportsAllowDiscrete =
-        typeof window !== 'undefined' &&
-        window.CSS &&
-        typeof window.CSS.supports === 'function' &&
-        window.CSS.supports('transition-behavior', 'allow-discrete');
-
-      if (supportsAllowDiscrete) {
-        if (typeof dialogRef.value.close === 'function') {
-          dialogRef.value.close();
+    const el = dialogRef.value;
+    if (el?.open || el?.hasAttribute('open')) {
+      if (canTransitionTopLayer()) {
+        if (typeof el.close === 'function') {
+          el.close();
         } else {
-          dialogRef.value.removeAttribute('open');
+          el.removeAttribute('open');
         }
-      } else {
-        if (isClosing.value) return;
-        isClosing.value = true;
-        setTimeout(() => {
-          if (dialogRef.value) {
-            if (typeof dialogRef.value.close === 'function') {
-              dialogRef.value.close();
-            }
-            dialogRef.value.removeAttribute('open');
-          }
-          isClosing.value = false;
-        }, 200);
+        return;
       }
+      if (isClosing.value) return;
+      isClosing.value = true;
+      closeTimer = setTimeout(() => {
+        finishClose();
+      }, 210);
     } else {
       onFallbackClose?.();
+    }
+  }
+
+  function onDialogPointerDown(event: PointerEvent) {
+    const el = dialogRef.value;
+    pressedOnBackdrop = Boolean(el && isPointerOutsideDialogContent(el, event));
+  }
+
+  function onDialogClick(event: MouseEvent, onDismiss: () => void) {
+    const el = dialogRef.value;
+    const shouldDismiss =
+      Boolean(el) && pressedOnBackdrop && isPointerOutsideDialogContent(el!, event);
+    pressedOnBackdrop = false;
+    if (shouldDismiss) {
+      onDismiss();
     }
   }
 
@@ -52,5 +138,7 @@ export function useDialog(
     isClosing,
     openDialog,
     closeDialog,
+    onDialogPointerDown,
+    onDialogClick,
   };
 }

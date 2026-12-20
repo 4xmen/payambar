@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { shallowRef } from 'vue';
 import { useAuth } from '../../../composables/useAuth';
 import { useConfirm } from '../../../composables/useConfirm';
 import { useToast } from '../../../composables/useToast';
@@ -13,8 +13,8 @@ const { username, deleteAccount } = useAuth();
 const { confirm } = useConfirm();
 const { showToast } = useToast();
 
-const deleteAccountConfirm = ref<string>('');
-const deletingAccount = ref<boolean>(false);
+const deleteAccountConfirm = shallowRef<string>('');
+const deletingAccount = shallowRef<boolean>(false);
 
 async function onLogout() {
   const ok = await confirm({
@@ -63,39 +63,50 @@ async function onDeleteAccount() {
 
 <template>
   <div class="profile-section">
-    <button type="button" class="btn-logout-inline" @click="onLogout">
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-        <polyline points="16 17 21 12 16 7"></polyline>
-        <line x1="21" y1="12" x2="9" y2="12"></line>
-      </svg>
-      خروج از حساب
-    </button>
-    <div class="danger-text">
-      برای حذف حساب، نام کاربری خود را وارد کنید. این کار قابل بازگشت نیست.
+    <div class="settings-card account-session-card">
+      <div class="account-session-info">
+        <div class="account-card-title">نشست فعلی</div>
+        <div class="account-card-desc">وارد شده با نام کاربری <span dir="ltr">@{{ username }}</span></div>
+      </div>
+      <button type="button" class="btn-logout-inline" @click="onLogout">
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+          <polyline points="16 17 21 12 16 7"></polyline>
+          <line x1="21" y1="12" x2="9" y2="12"></line>
+        </svg>
+        خروج از حساب
+      </button>
     </div>
-    <input
-      type="text"
-      v-model="deleteAccountConfirm"
-      placeholder="نام کاربری"
-      class="danger-input"
-    />
-    <button
-      type="button"
-      class="btn-danger"
-      @click="onDeleteAccount"
-      :disabled="deletingAccount || deleteAccountConfirm.trim() !== username"
-    >
-      {{ deletingAccount ? 'در حال حذف...' : 'حذف حساب' }}
-    </button>
+
+    <div class="settings-card account-danger-card">
+      <div class="account-card-title danger-title">حذف دائمی حساب کاربری</div>
+      <div class="danger-text">
+        برای حذف حساب، نام کاربری خود را وارد کنید. این کار قابل بازگشت نیست.
+      </div>
+      <input
+        type="text"
+        dir="ltr"
+        v-model="deleteAccountConfirm"
+        placeholder="نام کاربری"
+        class="danger-input"
+      />
+      <button
+        type="button"
+        class="btn-danger"
+        @click="onDeleteAccount"
+        :disabled="deletingAccount || deleteAccountConfirm.trim() !== username"
+      >
+        {{ deletingAccount ? 'در حال حذف...' : 'حذف حساب' }}
+      </button>
+    </div>
   </div>
 </template>

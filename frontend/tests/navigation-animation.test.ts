@@ -7,6 +7,7 @@ import AuthContainer from '@/components/auth/AuthContainer.vue';
 import ProfileModal from '@/components/profile/ProfileModal.vue';
 import NewChatModal from '@/components/chat/NewChatModal.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
+import RulesModal from '@/components/auth/RulesModal.vue';
 import { useConfirm } from '@/composables/useConfirm';
 import type { Conversation, Message } from '@/types';
 
@@ -275,6 +276,66 @@ describe('Navigation and Animation Patterns Unit Tests', () => {
       await wrapper.vm.$nextTick();
       expect(dialog.classes()).toContain('modal-closing');
       supportsSpy.mockRestore();
+    });
+
+    it('uses modal-closing fallback when transition-behavior is supported without overlay', async () => {
+      const supportsSpy = vi
+        .spyOn(cssProto, 'supports')
+        .mockImplementation((prop: unknown) => prop === 'transition-behavior');
+      const wrapper = mount(ProfileModal, {
+        props: {
+          isOpen: true,
+          appVersion: '1.0.0',
+        },
+      });
+
+      await wrapper.setProps({ isOpen: false });
+      expect(wrapper.find('dialog').classes()).toContain('modal-closing');
+      supportsSpy.mockRestore();
+    });
+
+    it('only dismisses on backdrop click when pointerdown also started on backdrop', async () => {
+      const supportsSpy = vi.spyOn(cssProto, 'supports').mockReturnValue(false);
+      const wrapper = mount(ProfileModal, {
+        props: {
+          isOpen: true,
+          appVersion: '1.0.0',
+        },
+      });
+
+      const dialog = wrapper.find('dialog');
+      const sheet = wrapper.find('.profile-modal-sheet');
+      await sheet.trigger('pointerdown');
+      await dialog.trigger('click');
+      expect(dialog.classes()).not.toContain('modal-closing');
+
+      await dialog.trigger('pointerdown');
+      await dialog.trigger('click');
+      expect(dialog.classes()).toContain('modal-closing');
+      supportsSpy.mockRestore();
+    });
+
+    it('resets unsaved displayName edits when ProfileTab is reopened', async () => {
+      const wrapper = mount(ProfileTab, {
+        props: {
+          isOpen: true,
+        },
+      });
+      const input = wrapper.find<HTMLInputElement>('#profile-display-name');
+      await input.setValue('Unsaved Name');
+      expect(input.element.value).toBe('Unsaved Name');
+
+      await wrapper.setProps({ isOpen: false });
+      await wrapper.setProps({ isOpen: true });
+      expect(input.element.value).toBe('');
+    });
+
+    it('closes RulesModal on Escape key', async () => {
+      const wrapper = mount(RulesModal);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await wrapper.vm.$nextTick();
+      expect(wrapper.emitted('close')).toBeTruthy();
+      wrapper.unmount();
     });
   });
 

@@ -1,15 +1,30 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue';
+
 const emit = defineEmits<{
   (e: 'close'): void;
 }>();
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    emit('close');
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onUnmounted(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
-  <div class="modal-backdrop" @click.self="emit('close')">
+  <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title" @click.self="emit('close')">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>قوانین استفاده و رمزنگاری</h3>
-        <button class="icon-btn ghost" @click="emit('close')" aria-label="بستن">✕</button>
+        <h3 id="rules-modal-title">قوانین استفاده و رمزنگاری</h3>
+        <button type="button" class="close-btn" @click="emit('close')" aria-label="بستن">
+          <svg class="icon-svg" viewBox="0 0 24 24">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
       </div>
       <div class="modal-body">
         <ul class="rules-list">
@@ -21,7 +36,7 @@ const emit = defineEmits<{
         </ul>
       </div>
       <div class="modal-footer">
-        <button class="primary-btn" @click="emit('close')">متوجه شدم</button>
+        <button type="button" class="primary-btn" @click="emit('close')">متوجه شدم</button>
       </div>
     </div>
   </div>

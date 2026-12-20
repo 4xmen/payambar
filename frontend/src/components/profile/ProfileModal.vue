@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, nextTick } from 'vue';
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 import ProfileTab from './tabs/ProfileTab.vue';
 import AppearanceTab from './tabs/AppearanceTab.vue';
 import NotificationsTab from './tabs/NotificationsTab.vue';
 import AccountTab from './tabs/AccountTab.vue';
 import AboutTab from './tabs/AboutTab.vue';
 import { useDialog } from '../../composables/useDialog';
+
+type ProfileTabId = 'profile' | 'appearance' | 'notifications' | 'account' | 'about';
 
 const props = defineProps<{
   appVersion?: string;
@@ -17,10 +19,28 @@ const emit = defineEmits<{
   (e: 'logout'): void;
 }>();
 
+const tabs: { id: ProfileTabId; label: string }[] = [
+  { id: 'profile', label: 'پروفایل' },
+  { id: 'appearance', label: 'ظاهر' },
+  { id: 'notifications', label: 'اعلان‌ها' },
+  { id: 'account', label: 'حساب' },
+  { id: 'about', label: 'درباره' },
+];
+
 const dialogRef = ref<HTMLDialogElement | null>(null);
 const profileTabRef = ref<InstanceType<typeof ProfileTab> | null>(null);
-const activeTab = ref<'profile' | 'appearance' | 'notifications' | 'account' | 'about'>('profile');
-const { isClosing, openDialog, closeDialog: closeModal } = useDialog(dialogRef, () => emit('close'));
+const activeTab = shallowRef<ProfileTabId>('profile');
+const {
+  isClosing,
+  openDialog,
+  closeDialog: closeModal,
+  onDialogPointerDown,
+  onDialogClick,
+} = useDialog(dialogRef, () => emit('close'));
+
+const activeTabLabel = computed(() => {
+  return tabs.find((t) => t.id === activeTab.value)?.label || 'پروفایل';
+});
 
 onMounted(() => {
   if (props.isOpen) {
@@ -39,28 +59,23 @@ watch(
   }
 );
 
-const tabOrder = ['profile', 'appearance', 'notifications', 'account', 'about'] as const;
-
 function onTabKeydown(e: KeyboardEvent) {
-  const dir = e.key === 'ArrowRight' ? -1 : e.key === 'ArrowLeft' ? 1 : 0; // RTL
+  const dir = e.key === 'ArrowRight' ? -1 : e.key === 'ArrowLeft' ? 1 : 0;
   if (!dir && e.key !== 'Home' && e.key !== 'End') return;
   e.preventDefault();
-  const i = tabOrder.indexOf(activeTab.value);
-  const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabOrder.length - 1 : (i + dir + tabOrder.length) % tabOrder.length;
-  activeTab.value = tabOrder[next];
-  nextTick(() => document.getElementById('profile-tab-' + tabOrder[next])?.focus());
+  const i = tabs.findIndex((t) => t.id === activeTab.value);
+  const next =
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? tabs.length - 1
+        : (i + dir + tabs.length) % tabs.length;
+  activeTab.value = tabs[next].id;
+  nextTick(() => document.getElementById('profile-tab-' + tabs[next].id)?.focus());
 }
 
 function handleNativeClose() {
   emit('close');
-}
-
-function handleBackdropClick(e: MouseEvent) {
-  // Native HTML <dialog> backdrop click detection:
-  // When clicked on the ::backdrop pseudo-element, event.target is the dialog itself.
-  if (dialogRef.value && e.target === dialogRef.value) {
-    closeModal();
-  }
 }
 </script>
 
@@ -68,117 +83,102 @@ function handleBackdropClick(e: MouseEvent) {
   <dialog
     id="profile-modal"
     ref="dialogRef"
+    closedby="any"
     :class="['modal', { 'modal-closing': isClosing }]"
     aria-labelledby="profile-modal-title"
     @cancel.prevent="closeModal"
     @close="handleNativeClose"
-    @click="handleBackdropClick"
+    @pointerdown="onDialogPointerDown"
+    @click="onDialogClick($event, closeModal)"
   >
     <div class="modal-content profile-modal-sheet" tabindex="-1" autofocus>
-      <header class="modal-header">
-        <h3 id="profile-modal-title">پروفایل</h3>
-        <form method="dialog">
-          <button type="submit" class="close-btn" aria-label="بستن">
-            <svg class="icon-svg" viewBox="0 0 24 24">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </form>
+      <header class="modal-header profile-modal-header">
+        <div class="profile-modal-heading">
+          <h3 id="profile-modal-title">پروفایل و تنظیمات</h3>
+          <span class="profile-modal-subtitle">{{ activeTabLabel }}</span>
+        </div>
+        <button type="button" class="close-btn" aria-label="بستن" @click="closeModal">
+          <svg class="icon-svg" viewBox="0 0 24 24">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
       </header>
 
       <nav class="profile-tabs" role="tablist" aria-label="تنظیمات" @keydown="onTabKeydown">
         <button
+          v-for="tab in tabs"
+          :key="tab.id"
           type="button"
           role="tab"
-          id="profile-tab-profile"
-          :tabindex="activeTab === 'profile' ? 0 : -1"
-          :aria-selected="activeTab === 'profile'"
-          :class="{ active: activeTab === 'profile' }"
-          @click="activeTab = 'profile'"
+          :id="'profile-tab-' + tab.id"
+          :tabindex="activeTab === tab.id ? 0 : -1"
+          :aria-selected="activeTab === tab.id"
+          :class="{ active: activeTab === tab.id }"
+          @click="activeTab = tab.id"
         >
-          پروفایل
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="profile-tab-appearance"
-          :tabindex="activeTab === 'appearance' ? 0 : -1"
-          :aria-selected="activeTab === 'appearance'"
-          :class="{ active: activeTab === 'appearance' }"
-          @click="activeTab = 'appearance'"
-        >
-          ظاهر
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="profile-tab-notifications"
-          :tabindex="activeTab === 'notifications' ? 0 : -1"
-          :aria-selected="activeTab === 'notifications'"
-          :class="{ active: activeTab === 'notifications' }"
-          @click="activeTab = 'notifications'"
-        >
-          اعلان‌ها
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="profile-tab-account"
-          :tabindex="activeTab === 'account' ? 0 : -1"
-          :aria-selected="activeTab === 'account'"
-          :class="{ active: activeTab === 'account' }"
-          @click="activeTab = 'account'"
-        >
-          حساب
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="profile-tab-about"
-          :tabindex="activeTab === 'about' ? 0 : -1"
-          :aria-selected="activeTab === 'about'"
-          :class="{ active: activeTab === 'about' }"
-          @click="activeTab = 'about'"
-        >
-          درباره
+          <svg v-if="tab.id === 'profile'" class="profile-tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M20 21a8 8 0 0 0-16 0" />
+          </svg>
+          <svg v-else-if="tab.id === 'appearance'" class="profile-tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg v-else-if="tab.id === 'notifications'" class="profile-tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          <svg v-else-if="tab.id === 'account'" class="profile-tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+          <svg v-else class="profile-tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 16v-4M12 8h.01" />
+          </svg>
+          <span>{{ tab.label }}</span>
         </button>
       </nav>
 
       <main class="profile-modal-content" role="tabpanel" :aria-labelledby="'profile-tab-' + activeTab">
-        <ProfileTab
-          v-if="activeTab === 'profile'"
-          ref="profileTabRef"
-          @close="closeModal"
-        />
+        <transition name="tab-switch" mode="out-in">
+          <ProfileTab
+            v-if="activeTab === 'profile'"
+            key="profile"
+            ref="profileTabRef"
+            :is-open="isOpen"
+            @close="closeModal"
+          />
 
-        <AppearanceTab
-          v-else-if="activeTab === 'appearance'"
-        />
+          <AppearanceTab
+            v-else-if="activeTab === 'appearance'"
+            key="appearance"
+          />
 
-        <NotificationsTab
-          v-else-if="activeTab === 'notifications'"
-        />
+          <NotificationsTab
+            v-else-if="activeTab === 'notifications'"
+            key="notifications"
+          />
 
-        <AccountTab
-          v-else-if="activeTab === 'account'"
-          @close="closeModal"
-          @logout="emit('logout')"
-        />
+          <AccountTab
+            v-else-if="activeTab === 'account'"
+            key="account"
+            @close="closeModal"
+            @logout="emit('logout')"
+          />
 
-        <AboutTab
-          v-else
-          :app-version="appVersion"
-        />
+          <AboutTab
+            v-else
+            key="about"
+            :app-version="appVersion"
+          />
+        </transition>
       </main>
 
-      <!-- Sticky Native Footer for Profile edit -->
       <footer class="profile-modal-footer" v-if="activeTab === 'profile'">
         <div class="profile-footer-actions">
-          <form method="dialog">
-            <button type="submit" class="btn-secondary">
-              انصراف
-            </button>
-          </form>
+          <button type="button" class="btn-secondary" @click="closeModal">
+            انصراف
+          </button>
           <button
             type="submit"
             form="profile-form"

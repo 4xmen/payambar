@@ -24,7 +24,10 @@ const options: { id: ThemePreference; label: string; desc: string }[] = [
 
 <template>
   <div class="profile-section appearance-section">
-    <div class="appearance-title">انتخاب پوسته</div>
+    <div class="settings-section-head">
+      <div class="appearance-title">انتخاب پوسته</div>
+      <p class="settings-section-subtitle">نمای ظاهری برنامه را متناسب با محیط خود تنظیم کنید.</p>
+    </div>
 
     <div class="theme-options-list" role="radiogroup" aria-label="انتخاب پوسته">
       <div
@@ -48,29 +51,9 @@ const options: { id: ThemePreference; label: string; desc: string }[] = [
           <div class="theme-option-desc">{{ opt.desc }}</div>
         </div>
 
-        <div class="theme-option-icon">
-          <!-- Sun for light -->
-          <svg v-if="opt.id === 'light'" class="icon-svg" viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="5" />
-            <line x1="12" y1="1" x2="12" y2="3" />
-            <line x1="12" y1="21" x2="12" y2="23" />
-            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-            <line x1="1" y1="12" x2="3" y2="12" />
-            <line x1="21" y1="12" x2="23" y2="12" />
-            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-          </svg>
-          <!-- Moon for dark -->
-          <svg v-else-if="opt.id === 'dark'" class="icon-svg" viewBox="0 0 24 24">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-          </svg>
-          <!-- Monitor for auto -->
-          <svg v-else class="icon-svg" viewBox="0 0 24 24">
-            <rect width="20" height="14" x="2" y="3" rx="2" />
-            <line x1="8" y1="21" x2="16" y2="21" />
-            <line x1="12" y1="17" x2="12" y2="21" />
-          </svg>
+        <div class="theme-preview-swatch" :class="'swatch-' + opt.id" aria-hidden="true">
+          <span class="swatch-bar"></span>
+          <span class="swatch-bar short"></span>
         </div>
       </div>
     </div>
