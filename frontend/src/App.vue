@@ -207,7 +207,7 @@ async function onSendMessage() {
     return;
   }
   if (!wsConnected.value) {
-    toast.showToast('اتصال برقرار نیست؛ ارسال پیام ممکن نیست', 'warning');
+    toast.showToast('اتصال برقرار نیست؛ امکان ارسال پیام وجود ندارد', 'warning');
     return;
   }
 
@@ -238,7 +238,7 @@ async function onSendMessage() {
   }
 
   if (e2ee.e2ee.enabled && !encryptedPayload && !e2ee.e2ee.noKeyWarnedRecipients[receiverId]) {
-    toast.showToast('ارسال امن ممکن نیست؛ کلید مخاطب در دسترس نیست. پیام به صورت غیر رمزنگاری‌شده ارسال می‌شود.', 'warning', 4000);
+    toast.showToast('کلید رمزنگاری مخاطب در دسترس نیست؛ پیام به‌صورت عادی ارسال می‌شود.', 'warning', 4000);
     e2ee.e2ee.noKeyWarnedRecipients[receiverId] = true;
   }
 
@@ -306,7 +306,7 @@ async function onToggleVoice() {
 // Auto-stop and send at the maximum voice length.
 watch(recordingElapsedSec, (sec) => {
   if (recordingVoice.value && sec >= MAX_VOICE_SEC) {
-    toast.showToast('به حداکثر زمان ضبط رسیدید؛ پیام ارسال شد');
+    toast.showToast('حداکثر زمان ضبط به پایان رسید و پیام ارسال شد');
     onToggleVoice();
   }
 });
@@ -450,7 +450,7 @@ async function onCopyMessage(msg: Message) {
     }
     toast.showToast('کپی شد');
   } catch {
-    toast.showToast('کپی نشد');
+    toast.showToast('خطا در کپی پیام');
   }
 }
 
@@ -527,9 +527,9 @@ async function onMarkConversationRead(conv: Conversation) {
   if (!conv || !token.value) return;
   try {
     await convs.markConversationRead(token.value, conv);
-    toast.showToast('همه پیام‌ها خوانده‌شده شد', 'success');
+    toast.showToast('همه پیام‌ها خوانده شد', 'success');
   } catch {
-    toast.showToast('خطا در بروزرسانی وضعیت پیام‌ها', 'error');
+    toast.showToast('خطا در به‌روزرسانی وضعیت پیام‌ها', 'error');
   }
 }
 
@@ -538,7 +538,7 @@ async function onDeleteConversation(conv: Conversation) {
   if (!conv || !conv.id || !token.value) return;
   const ok = await confirmModal({
     title: 'حذف گفتگو',
-    message: 'آیا از حذف این مکالمه اطمینان دارید؟ تمامی پیام‌های این گفتگو پاک خواهند شد.',
+    message: 'آیا از حذف این گفتگو اطمینان دارید؟ همه پیام‌های آن پاک خواهد شد.',
     confirmText: 'حذف گفتگو',
     cancelText: 'انصراف',
     variant: 'danger',
@@ -550,7 +550,7 @@ async function onDeleteConversation(conv: Conversation) {
     msgs.markConversationUnloaded(conv.user_id);
     toast.showToast('گفتگو حذف شد', 'success');
   } catch {
-    toast.showToast('خطا در حذف مکالمه', 'error');
+    toast.showToast('خطا در حذف گفتگو', 'error');
   }
 }
 
@@ -569,7 +569,7 @@ async function onSelectNewChatUser(user: SearchUser) {
     await onSelectConversation(created);
   } catch (err) {
     console.error('Error starting conversation:', err);
-    toast.showToast('خطا در ایجاد مکالمه', 'error');
+    toast.showToast('خطا در ایجاد گفتگو', 'error');
   }
 }
 

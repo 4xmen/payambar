@@ -25,7 +25,7 @@ async function onSubmit() {
         id="login-username"
         type="text"
         v-model="loginForm.username"
-        placeholder="نام‌کاربری"
+        placeholder="نام کاربری"
         required
         autocomplete="username"
         autocapitalize="none"
@@ -42,7 +42,7 @@ async function onSubmit() {
           id="login-password"
           :type="showPassword ? 'text' : 'password'"
           v-model="loginForm.password"
-          placeholder="رمز‌عبور"
+          placeholder="رمز عبور"
           required
           autocomplete="current-password"
         />
@@ -50,8 +50,8 @@ async function onSubmit() {
           type="button"
           class="password-toggle-btn"
           @click="showPassword = !showPassword"
-          :aria-label="showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'"
-          :title="showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'"
+          :aria-label="showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'"
+          :title="showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'"
         >
           <!-- Eye Open -->
           <svg
@@ -92,7 +92,7 @@ async function onSubmit() {
     <div class="error-message" role="alert" v-if="authError">{{ authError }}</div>
     <button type="submit" :disabled="isAuthLoading" :aria-busy="isAuthLoading">
       <span v-if="isAuthLoading" class="btn-spinner"></span>
-      <span>{{ isAuthLoading ? 'در حال ورود...' : 'ورود امن' }}</span>
+      <span>{{ isAuthLoading ? 'در حال ورود...' : 'ورود' }}</span>
     </button>
   </form>
 </template>

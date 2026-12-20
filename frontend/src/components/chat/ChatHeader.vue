@@ -31,7 +31,7 @@ const emit = defineEmits<{
       </button>
 
       <span v-if="!currentConversationId" class="select-chat">
-        یک مکالمه را انتخاب کنید
+        یک گفتگو را انتخاب کنید
       </span>
 
       <template v-else-if="conversation">

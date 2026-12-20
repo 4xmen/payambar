@@ -126,7 +126,7 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
         >
           رها کنید
         </div>
-        <div v-else class="refresh-hint">برای بروزرسانی به پایین بکشید</div>
+        <div v-else class="refresh-hint">برای به‌روزرسانی به پایین بکشید</div>
       </div>
       <div v-if="loadingConversations && filteredConversations.length === 0" class="conversation-skeleton-list">
         <div
@@ -142,7 +142,7 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       </div>
 
       <div v-else-if="filteredConversations.length === 0" class="empty-state">
-        {{ searchQuery ? 'گفتگویی با این مشخصات یافت نشد' : 'هیچ مکالمه‌ای نیست' }}
+        {{ searchQuery ? 'گفتگویی یافت نشد' : 'هنوز گفتگویی ندارید' }}
       </div>
 
       <ConversationItem
@@ -162,8 +162,8 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       type="button"
       class="fab-new-chat"
       @click="emit('open-new-chat')"
-      aria-label="مکالمه جدید"
-      title="مکالمه جدید"
+      aria-label="گفتگوی جدید"
+      title="گفتگوی جدید"
     >
       <svg
         width="24"

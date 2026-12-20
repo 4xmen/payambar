@@ -31,7 +31,7 @@ function onAuthSuccess() {
             PayamBar
             <small v-if="appVersion" class="auth-version">{{ appVersion }}</small>
           </h1>
-          <p class="auth-subtitle">پیام‌رسان ساده، سریع و رمزنگاری‌شده</p>
+          <p class="auth-subtitle">پیام‌رسان خصوصی با رمزنگاری سرتاسری</p>
         </div>
       </div>
       <div class="auth-tabs" role="tablist" aria-label="ورود یا ثبت‌نام">

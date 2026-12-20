@@ -299,7 +299,7 @@ export function useE2EE() {
           } catch {}
         }
       }
-      if (!e2ee.privateJwk) return { ...msg, content: '🔒 پیام رمزنگاری شده' };
+      if (!e2ee.privateJwk) return { ...msg, content: '🔒 پیام رمزنگاری‌شده' };
       const isOutgoing = Number(msg.sender_id) === Number(myUserId);
       const peerId = isOutgoing ? Number(msg.receiver_id) : Number(msg.sender_id);
       const device = await getRecipientDeviceKey(
@@ -307,7 +307,7 @@ export function useE2EE() {
         peerId,
         isOutgoing ? {} : { keyId: msg.key_id, deviceId: msg.sender_device_id }
       );
-      if (!device) return { ...msg, content: '🔒 پیام رمزنگاری شده' };
+      if (!device) return { ...msg, content: '🔒 پیام رمزنگاری‌شده' };
       const content = await decryptTextWithDevice(
         e2ee.privateJwk,
         device,
@@ -317,7 +317,7 @@ export function useE2EE() {
       return { ...msg, content };
     } catch (err) {
       console.warn('Decrypt failed', err);
-      return { ...msg, content: '🔒 پیام رمزنگاری شده (قابل خواندن نیست)' };
+      return { ...msg, content: '🔒 پیام رمزنگاری‌شده (قابل رمزگشایی نیست)' };
     }
   }
 

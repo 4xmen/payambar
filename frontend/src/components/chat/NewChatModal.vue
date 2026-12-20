@@ -124,7 +124,7 @@ function selectSearchedUser(user: SearchUser) {
   >
     <div class="modal-content" tabindex="-1" autofocus>
       <header class="modal-header">
-        <h3 id="new-chat-title">مکالمه جدید</h3>
+        <h3 id="new-chat-title">گفتگوی جدید</h3>
         <form method="dialog">
           <button type="submit" class="close-btn" aria-label="بستن">
             <svg class="icon-svg" viewBox="0 0 24 24">
@@ -147,7 +147,7 @@ function selectSearchedUser(user: SearchUser) {
             v-model="searchQuery"
             @input="onInput"
             aria-label="جستجوی کاربر"
-            placeholder="نام کاربری را جستجو کنید..."
+            placeholder="جستجوی نام کاربری..."
             autocomplete="off"
             spellcheck="false"
             autofocus

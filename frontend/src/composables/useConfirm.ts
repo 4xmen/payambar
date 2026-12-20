@@ -14,7 +14,7 @@ export interface ConfirmState extends ConfirmOptions {
 
 const state = ref<ConfirmState>({
   isOpen: false,
-  title: 'تأیید عملیات',
+  title: 'تأیید',
   message: '',
   confirmText: 'تأیید',
   cancelText: 'انصراف',
@@ -31,7 +31,7 @@ export function useConfirm() {
 
     state.value = {
       isOpen: true,
-      title: options.title || 'تأیید عملیات',
+      title: options.title || 'تأیید',
       message: options.message,
       confirmText: options.confirmText || 'تأیید',
       cancelText: options.cancelText || 'انصراف',

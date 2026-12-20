@@ -46,13 +46,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <span>
             <CallIcon :name="incomingCall.callType === 'video' ? 'video' : 'phone'" :size="20" />
           </span>
-          پذیرفتن
+          پاسخ
         </button>
         <button type="button" class="btn-decline" @click="emit('reject')">
           <span>
             <CallIcon name="close" :size="20" />
           </span>
-          رد کردن
+          رد تماس
         </button>
       </div>
     </div>

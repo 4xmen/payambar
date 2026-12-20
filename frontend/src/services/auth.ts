@@ -64,7 +64,7 @@ export function validateRegister(
     return { ok: false, error: 'لطفاً قوانین را بپذیرید.' };
   }
   if (!params.password || params.password !== params.confirm) {
-    return { ok: false, error: 'رمز‌عبورها مطابقت ندارند' };
+    return { ok: false, error: 'رمز عبور و تکرار آن یکسان نیست' };
   }
   return { ok: true };
 }

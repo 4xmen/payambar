@@ -52,9 +52,9 @@
   ],
   "shortcuts": [
     {
-      "name": "جستجوی مکالمات",
+      "name": "جستجوی گفتگوها",
       "short_name": "جستجو",
-      "description": "جستجو در مکالمات",
+      "description": "جستجو در گفتگوها",
       "url": "/",
       "icons": [{ "src": "/favicon-96.png", "sizes": "96x96" }]
     }

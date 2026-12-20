@@ -201,8 +201,8 @@ defineExpose({
         type="button"
         class="btn-scroll-bottom"
         @click="scrollToBottomSmooth"
-        aria-label="اسکرول به جدیدترین پیام‌ها"
-        title="اسکرول به آخرین پیام"
+        aria-label="رفتن به جدیدترین پیام‌ها"
+        title="رفتن به آخرین پیام"
       >
         <svg class="icon-svg" viewBox="0 0 24 24">
           <path d="m19 12-7 7-7-7" />

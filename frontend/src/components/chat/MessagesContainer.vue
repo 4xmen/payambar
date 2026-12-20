@@ -181,7 +181,7 @@ defineExpose({
     <div v-if="!currentConversationId" class="desktop-empty-state">
       <div class="desktop-empty-badge">💬</div>
       <h3 class="desktop-empty-title">پیام‌رسان پیامبر</h3>
-      <p class="desktop-empty-desc">برای شروع چت، یک مکالمه را از فهرست انتخاب کنید یا با دکمه + مکالمه جدید بسازید.</p>
+      <p class="desktop-empty-desc">یک گفتگو را از فهرست انتخاب کنید یا با دکمه + گفتگوی جدیدی آغاز کنید.</p>
     </div>
     <div v-else-if="loadingMessages" class="messages-skeleton" role="status" aria-label="در حال بارگذاری پیام‌ها">
       <div v-for="n in 5" :key="n" class="skeleton-bubble" :class="n % 2 ? 'sent' : 'received'" :style="{ width: 30 + ((n * 17) % 35) + '%' }"></div>
@@ -189,7 +189,7 @@ defineExpose({
     <div v-else-if="messages.length === 0" class="empty-state empty-chat">
       <div class="empty-chat-icon" aria-hidden="true">👋</div>
       <strong>هنوز پیامی وجود ندارد</strong>
-      <span>اولین پیام را بفرستید و گفتگو را شروع کنید.</span>
+      <span>نخستین پیام را ارسال کنید.</span>
     </div>
     <div v-else :key="'chat-' + currentConversationId" class="chat-messages-enter">
       <div v-if="loadingOlderMessages" class="loading-older">
@@ -200,7 +200,7 @@ defineExpose({
         class="load-more-hint"
         @click="emit('load-older')"
       >
-        برای بارگذاری پیام‌های قدیمی‌تر به بالا اسکرول کنید
+        برای مشاهده پیام‌های پیشین به بالا بروید
       </div>
       <template
         v-for="(msg, index) in messages"
@@ -262,6 +262,6 @@ defineExpose({
     >
       رها کنید
     </div>
-    <div v-else class="refresh-hint">برای بروزرسانی به بالا بکشید</div>
+    <div v-else class="refresh-hint">برای به‌روزرسانی به بالا بکشید</div>
   </div>
 </template>

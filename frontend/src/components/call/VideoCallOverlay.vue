@@ -90,8 +90,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         type="button"
         class="video-minimize-btn"
         @click="emit('minimize')"
-        aria-label="کوچک‌کردن تماس تصویری"
-        title="بازگشت به چت"
+        aria-label="کوچک کردن پنجره تماس"
+        title="بازگشت به گفتگو"
       >
         <CallIcon name="minimize" :size="18" />
       </button>
@@ -118,7 +118,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <span v-else>{{ (activeCall.username || '?').charAt(0).toUpperCase() }}</span>
         </div>
         <p class="video-fallback-label">
-          {{ remoteCameraOff ? 'دوربین طرف مقابل خاموش است' : statusText }}
+          {{ remoteCameraOff ? 'دوربین مخاطب خاموش است' : statusText }}
         </p>
       </div>
 
@@ -139,8 +139,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         type="button"
         class="video-ctrl-btn"
         :class="{ 'is-off': isMuted }"
-        :aria-label="isMuted ? 'فعال‌سازی میکروفون' : 'قطع میکروفون'"
-        :title="isMuted ? 'فعال‌سازی میکروفون' : 'قطع میکروفون'"
+        :aria-label="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
+        :title="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
         @click="emit('toggle-mute')"
       >
         <CallIcon :name="isMuted ? 'mic-off' : 'mic'" :size="22" />

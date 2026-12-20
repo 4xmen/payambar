@@ -229,7 +229,7 @@ export function useMessages() {
       return null;
     } catch (err) {
       console.error('File upload error:', err);
-      useToast().showToast('خطا در آپلود فایل', 'error');
+      useToast().showToast('خطا در بارگذاری فایل', 'error');
       return null;
     } finally {
       uploadingFile.value = false;
@@ -340,7 +340,7 @@ export function useMessages() {
     if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
     if (recordingElapsedSec.value < MIN_VOICE_SEC) {
       cleanupVoiceRecorder();
-      useToast().showToast('پیام صوتی خیلی کوتاه است', 'error');
+      useToast().showToast('پیام صوتی بسیار کوتاه است', 'error');
       return;
     }
     if (recordingTimer) {

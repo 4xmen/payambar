@@ -379,11 +379,11 @@ export function useCall() {
       localStream.value = updated.stream;
       facingMode.value = updated.facingMode;
       if (!updated.switched) {
-        useToast().showToast('تغییر دوربین ناموفق بود', 'warning');
+        useToast().showToast('خطا در تغییر دوربین', 'warning');
       }
     } catch (err) {
       console.warn('[WebRTC] Switch camera failed:', err);
-      useToast().showToast('تغییر دوربین ناموفق بود', 'warning');
+      useToast().showToast('خطا در تغییر دوربین', 'warning');
     } finally {
       isSwitchingCamera = false;
     }
@@ -556,7 +556,7 @@ export function useCall() {
       const { hasVideo, fellBackToAudio } = await prepareCallSession(callType, receiverId);
       const effectiveType: CallMediaType = hasVideo ? 'video' : 'audio';
       if (fellBackToAudio) {
-        useToast().showToast('دوربین در دسترس نیست؛ تماس به صورت صوتی برقرار شد', 'warning');
+        useToast().showToast('دوربین در دسترس نیست؛ تماس به‌صورت صوتی برقرار شد', 'warning');
       }
       if (outgoingCall.value) {
         outgoingCall.value.callType = effectiveType;
@@ -618,7 +618,7 @@ export function useCall() {
       const { fellBackToAudio } = await prepareCallSession(requestedType, senderId);
       if (fellBackToAudio) {
         isCameraOff.value = true;
-        useToast().showToast('دوربین در دسترس نیست؛ فقط صدا ارسال می‌شود', 'warning');
+        useToast().showToast('دوربین در دسترس نیست؛ تنها صدا ارسال می‌شود', 'warning');
       }
 
       if (!incomingCall.value.offer) {

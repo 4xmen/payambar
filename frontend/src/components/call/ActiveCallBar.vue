@@ -60,8 +60,8 @@ const showSignalBars = computed(() => {
         type="button"
         class="btn-mute-call"
         :class="{ 'is-muted': isMuted }"
-        :title="isMuted ? 'فعال‌سازی میکروفون (بی‌صدا)' : 'قطع میکروفون'"
-        :aria-label="isMuted ? 'فعال‌سازی میکروفون' : 'قطع میکروفون'"
+        :title="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
+        :aria-label="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
         @click.stop="emit('toggle-mute')"
       >
         <CallIcon :name="isMuted ? 'mic-off' : 'mic'" :size="16" />
@@ -83,7 +83,7 @@ const showSignalBars = computed(() => {
           v-if="chatListOpen || Number(currentConversationId) !== Number(activeCall.user_id)"
           @click.stop="emit('return-to-chat')"
         >
-          بازگشت به چت
+          بازگشت به گفتگو
         </button>
       </transition>
       <button type="button" class="btn-hangup" @click.stop="emit('hangup')">

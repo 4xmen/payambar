@@ -27,21 +27,21 @@ async function handleAvatarUpload(event: Event) {
   if (!file) return;
 
   if (!file.type.startsWith('image/')) {
-    showToast('لطفا یک فایل تصویری انتخاب کنید', 'error');
+    showToast('لطفاً یک فایل تصویری انتخاب کنید', 'error');
     return;
   }
   if (file.size > 2 * 1024 * 1024) {
-    showToast('حجم آواتار باید کمتر از ۲ مگابایت باشد', 'error');
+    showToast('حجم تصویر باید کمتر از ۲ مگابایت باشد', 'error');
     return;
   }
 
   uploadingAvatar.value = true;
   try {
     await uploadAvatar(file);
-    showToast('آواتار بروزرسانی شد', 'success');
+    showToast('تصویر پروفایل به‌روزرسانی شد', 'success');
   } catch (err) {
     console.error('Avatar upload error:', err);
-    showToast('خطا در آپلود آواتار', 'error');
+    showToast('خطا در بارگذاری تصویر پروفایل', 'error');
   } finally {
     uploadingAvatar.value = false;
     target.value = '';
@@ -78,10 +78,10 @@ defineExpose({
         @click="avatarInputRef?.click()"
         @keydown.enter.prevent="avatarInputRef?.click()"
         @keydown.space.prevent="avatarInputRef?.click()"
-        title="تغییر آواتار"
+        title="تغییر تصویر پروفایل"
         aria-label="تغییر تصویر پروفایل"
       >
-        <img v-if="myAvatarUrl" :src="myAvatarUrl" alt="آواتار" class="avatar-img-large" />
+        <img v-if="myAvatarUrl" :src="myAvatarUrl" alt="تصویر پروفایل" class="avatar-img-large" />
         <span v-else>{{ (username || '?').charAt(0).toUpperCase() }}</span>
         <div class="avatar-edit-overlay">
           <svg
@@ -109,7 +109,7 @@ defineExpose({
         style="display: none"
       />
       <div class="profile-avatar-name">{{ profileDisplayName || username }}</div>
-      <div v-if="uploadingAvatar" class="avatar-upload-status">در حال آپلود...</div>
+      <div v-if="uploadingAvatar" class="avatar-upload-status">در حال بارگذاری...</div>
     </div>
 
     <form id="profile-form" class="profile-section" @submit.prevent="onSaveProfile">

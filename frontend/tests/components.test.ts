@@ -46,8 +46,8 @@ describe('Component Unit Tests', () => {
 
       const inputs = wrapper.findAll('input');
       expect(inputs.length).toBe(2);
-      expect(inputs[0].attributes('placeholder')).toBe('نام‌کاربری');
-      expect(inputs[1].attributes('placeholder')).toBe('رمز‌عبور');
+      expect(inputs[0].attributes('placeholder')).toBe('نام کاربری');
+      expect(inputs[1].attributes('placeholder')).toBe('رمز عبور');
       expect(inputs[1].attributes('type')).toBe('password');
     });
 
@@ -77,7 +77,7 @@ describe('Component Unit Tests', () => {
 
       const inputs = wrapper.findAll('input');
       expect(inputs.length).toBe(4);
-      expect(inputs[0].attributes('placeholder')).toBe('نام‌کاربری');
+      expect(inputs[0].attributes('placeholder')).toBe('نام کاربری');
       expect(inputs[3].attributes('type')).toBe('checkbox');
     });
 
@@ -439,7 +439,7 @@ describe('Component Unit Tests', () => {
 
       expect(wrapper.text()).toContain('رضا');
       expect(wrapper.text()).toContain('00:42');
-      expect(wrapper.text()).toContain('دوربین طرف مقابل خاموش است');
+      expect(wrapper.text()).toContain('دوربین مخاطب خاموش است');
       const signalBars = wrapper.find('.signal-bars');
       expect(signalBars.exists()).toBe(true);
       expect(signalBars.classes()).toContain('is-fair');
@@ -531,9 +531,9 @@ describe('Component Unit Tests', () => {
   describe('AppearanceTab.vue', () => {
     it('renders theme options and allows selecting theme', async () => {
       const wrapper = mount(AppearanceTab);
-      expect(wrapper.text()).toContain('انتخاب تم ظاهری');
-      expect(wrapper.text()).toContain('تم روشن');
-      expect(wrapper.text()).toContain('تم تاریک');
+      expect(wrapper.text()).toContain('انتخاب پوسته');
+      expect(wrapper.text()).toContain('پوسته روشن');
+      expect(wrapper.text()).toContain('پوسته تیره');
       expect(wrapper.text()).toContain('خودکار');
 
       const darkOption = wrapper.findAll('.theme-option-card')[1];
@@ -649,7 +649,7 @@ describe('Component Unit Tests', () => {
         },
       });
 
-      expect(wrapper.text()).toContain('مکالمه جدید');
+      expect(wrapper.text()).toContain('گفتگوی جدید');
       const searchInput = wrapper.find('input[type="search"]');
       expect(searchInput.exists()).toBe(true);
       expect(searchInput.attributes('placeholder')).toContain('نام کاربری');

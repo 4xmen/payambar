@@ -30,7 +30,7 @@ async function onSubmit() {
         id="reg-username"
         type="text"
         v-model="registerForm.username"
-        placeholder="نام‌کاربری"
+        placeholder="نام کاربری"
         required
         autocomplete="username"
         autocapitalize="none"
@@ -47,7 +47,7 @@ async function onSubmit() {
           id="reg-password"
           :type="showPassword ? 'text' : 'password'"
           v-model="registerForm.password"
-          placeholder="رمز‌عبور"
+          placeholder="رمز عبور"
           required
           autocomplete="new-password"
         />
@@ -55,8 +55,8 @@ async function onSubmit() {
           type="button"
           class="password-toggle-btn"
           @click="showPassword = !showPassword"
-          :aria-label="showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'"
-          :title="showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'"
+          :aria-label="showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'"
+          :title="showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'"
         >
           <!-- Eye Open -->
           <svg
@@ -101,7 +101,7 @@ async function onSubmit() {
           id="reg-confirm"
           :type="showConfirm ? 'text' : 'password'"
           v-model="registerForm.confirm"
-          placeholder="تکرار رمز‌عبور"
+          placeholder="تکرار رمز عبور"
           required
           autocomplete="new-password"
           :aria-invalid="passwordMismatch"
@@ -111,8 +111,8 @@ async function onSubmit() {
           type="button"
           class="password-toggle-btn"
           @click="showConfirm = !showConfirm"
-          :aria-label="showConfirm ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'"
-          :title="showConfirm ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'"
+          :aria-label="showConfirm ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'"
+          :title="showConfirm ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'"
         >
           <!-- Eye Open -->
           <svg

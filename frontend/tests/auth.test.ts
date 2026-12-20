@@ -109,7 +109,7 @@ describe('PayambarAuth', () => {
       });
       expect(res.ok).toBe(false);
       if (!res.ok) {
-        expect(res.error).toBe('رمز‌عبورها مطابقت ندارند');
+        expect(res.error).toBe('رمز عبور و تکرار آن یکسان نیست');
       }
     });
 

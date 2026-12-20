@@ -30,7 +30,7 @@ const emit = defineEmits<{
       <img
         v-if="conversation.avatar_url"
         :src="conversation.avatar_url"
-        alt="آواتار"
+        alt="تصویر پروفایل"
         class="avatar-img"
       />
       <span v-else>{{ (conversation.username || '?').charAt(0).toUpperCase() }}</span>
@@ -59,7 +59,7 @@ const emit = defineEmits<{
         type="button"
         class="conversation-menu-btn"
         @click.stop="emit('open-menu', $event, conversation)"
-        aria-label="گزینه‌های مکالمه"
+        aria-label="گزینه‌های گفتگو"
       >
         <svg class="icon-svg" viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="1" />

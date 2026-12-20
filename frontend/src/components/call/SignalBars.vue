@@ -16,19 +16,19 @@ const qualityMeta = computed(() => {
   if (props.connectionState === 'reconnecting' || activeSignalBars.value === 1) {
     return {
       stateClass: 'is-poor',
-      label: props.connectionState === 'reconnecting' ? 'اتصال ناپایدار' : 'کیفیت ارتباط: ضعیف',
+      label: props.connectionState === 'reconnecting' ? 'اتصال ناپایدار' : 'کیفیت تماس: ضعیف',
     };
   }
   if (activeSignalBars.value === 2) {
-    return { stateClass: 'is-fair', label: 'کیفیت ارتباط: متوسط' };
+    return { stateClass: 'is-fair', label: 'کیفیت تماس: متوسط' };
   }
   if (activeSignalBars.value === 3) {
-    return { stateClass: 'is-good', label: 'کیفیت ارتباط: خوب' };
+    return { stateClass: 'is-good', label: 'کیفیت تماس: خوب' };
   }
   if (activeSignalBars.value === 4) {
-    return { stateClass: 'is-good', label: 'کیفیت ارتباط: عالی' };
+    return { stateClass: 'is-good', label: 'کیفیت تماس: عالی' };
   }
-  return { stateClass: 'is-connecting', label: 'در حال سنجش کیفیت ارتباط...' };
+  return { stateClass: 'is-connecting', label: 'در حال بررسی کیفیت تماس...' };
 });
 </script>
 

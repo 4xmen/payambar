@@ -2,7 +2,7 @@ import type { Conversation, Message } from '../types';
 import { authHeaders } from './api';
 import { getConversationPreview } from './funcs';
 
-export const ENCRYPTED_PREVIEW_PLACEHOLDER = 'پیام رمزنگاری شده';
+export const ENCRYPTED_PREVIEW_PLACEHOLDER = 'پیام رمزنگاری‌شده';
 
 export async function fetchConversations(
   apiUrl: string,

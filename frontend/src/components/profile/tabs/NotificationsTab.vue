@@ -40,12 +40,12 @@ async function togglePushNotifications() {
     try {
       await subscribePush(API_URL, token.value);
       localStorage.setItem('pushNotificationsEnabled', 'true');
-      showToast('اعلان‌ها فعال شد');
+      showToast('اعلان پیام‌ها فعال شد');
     } catch (err) {
       console.error('Push subscribe failed:', err);
       pushNotificationsEnabled.value = false;
       localStorage.removeItem('pushNotificationsEnabled');
-      showToast('فعال‌سازی اعلان‌ها ناموفق بود', 'error');
+      showToast('خطا در فعال‌سازی اعلان‌ها', 'error');
     }
   } else {
     try {
@@ -54,7 +54,7 @@ async function togglePushNotifications() {
       console.error('Push unsubscribe failed:', err);
     }
     localStorage.removeItem('pushNotificationsEnabled');
-    showToast('اعلان‌ها غیرفعال شد');
+    showToast('اعلان پیام‌ها غیرفعال شد');
   }
 }
 </script>
@@ -64,7 +64,7 @@ async function togglePushNotifications() {
     <div class="profile-form-group push-toggle-group">
       <div class="push-toggle-text">
         <label for="push-toggle">اعلان پیام جدید</label>
-        <p class="field-hint">{{ pushSupported ? 'با رسیدن پیام جدید، حتی وقتی برنامه بسته است، اعلان دریافت کنید.' : 'مرورگر شما از اعلان‌ها پشتیبانی نمی‌کند.' }}</p>
+        <p class="field-hint">{{ pushSupported ? 'دریافت اعلان هنگام رسیدن پیام جدید، حتی زمانی که برنامه بسته است.' : 'مرورگر شما از اعلان‌ها پشتیبانی نمی‌کند.' }}</p>
       </div>
       <label class="toggle-switch">
         <input

@@ -6,27 +6,27 @@ const { preference, setTheme } = useTheme();
 const options: { id: ThemePreference; label: string; desc: string }[] = [
   {
     id: 'light',
-    label: 'تم روشن',
-    desc: 'صفحات و پس‌زمینه روشن',
+    label: 'پوسته روشن',
+    desc: 'پس‌زمینه روشن و کلاسیک',
   },
   {
     id: 'dark',
-    label: 'تم تاریک',
-    desc: 'کاهش خستگی چشم در محیط‌های کم‌نور',
+    label: 'پوسته تیره',
+    desc: 'مناسب برای محیط‌های کم‌نور',
   },
   {
     id: 'auto',
-    label: 'خودکار (هماهنگ با سیستم)',
-    desc: 'پیروی خودکار از تنظیمات دستگاه شما',
+    label: 'خودکار (هماهنگ با دستگاه)',
+    desc: 'تغییر خودکار بر اساس تنظیمات دستگاه',
   },
 ];
 </script>
 
 <template>
   <div class="profile-section appearance-section">
-    <div class="appearance-title">انتخاب تم ظاهری</div>
+    <div class="appearance-title">انتخاب پوسته</div>
 
-    <div class="theme-options-list" role="radiogroup" aria-label="انتخاب تم">
+    <div class="theme-options-list" role="radiogroup" aria-label="انتخاب پوسته">
       <div
         v-for="opt in options"
         :key="opt.id"

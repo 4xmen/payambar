@@ -62,7 +62,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <transition name="fade" mode="out-in">
           <p v-if="outgoingCall.status === 'ringing'" key="ringing" class="call-status-ringing">
             <span class="status-dot ringing-dot"></span>
-            {{ outgoingCall.callType === 'video' ? 'تماس تصویری در حال زنگ خوردن...' : 'در حال زنگ خوردن...' }}
+            {{ outgoingCall.callType === 'video' ? 'در انتظار پاسخ تماس تصویری...' : 'در انتظار پاسخ...' }}
           </p>
           <p v-else key="calling" class="call-status-calling">
             <span class="status-dot calling-dot"></span>

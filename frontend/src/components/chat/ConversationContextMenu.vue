@@ -53,7 +53,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <path d="m22 10-7.5 7.5L13 16" />
         </svg>
       </span>
-      <span>علامت‌گذاری همه به‌عنوان خوانده‌شده</span>
+      <span>علامت‌گذاری به‌عنوان خوانده‌شده</span>
     </button>
     <button
       type="button"
@@ -68,7 +68,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           />
         </svg>
       </span>
-      <span>حذف مکالمه</span>
+      <span>حذف گفتگو</span>
     </button>
   </div>
 </template>

@@ -187,7 +187,7 @@ export function useAuth() {
 
   async function deleteAccount(confirmUsername: string): Promise<boolean> {
     if (!token.value || !username.value || confirmUsername.trim() !== username.value) {
-      throw new Error('نام کاربری وارد شده صحیح نیست');
+      throw new Error('نام کاربری نادرست است');
     }
     const res = await fetch(`${API_URL}/profile`, {
       method: 'DELETE',

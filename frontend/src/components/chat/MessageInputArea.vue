@@ -275,6 +275,6 @@ defineExpose({
     </div>
 
     <div v-if="sendingVoice" class="upload-progress" role="status">در حال ارسال پیام صوتی...</div>
-    <div v-if="uploadingFile" class="upload-progress" role="status">در حال آپلود...</div>
+    <div v-if="uploadingFile" class="upload-progress" role="status">در حال بارگذاری فایل...</div>
   </div>
 </template>

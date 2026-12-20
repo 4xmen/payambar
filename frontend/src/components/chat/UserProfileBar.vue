@@ -28,7 +28,7 @@ const { isDark, toggleTheme } = useTheme();
     >
       <div class="user-avatar-wrapper">
         <div class="user-avatar">
-          <img v-if="avatarUrl" :src="avatarUrl" alt="آواتار" class="avatar-img" />
+          <img v-if="avatarUrl" :src="avatarUrl" alt="تصویر پروفایل" class="avatar-img" />
           <span v-else>{{ (username || '?').charAt(0).toUpperCase() }}</span>
         </div>
         <span
@@ -59,8 +59,8 @@ const { isDark, toggleTheme } = useTheme();
       type="button"
       class="theme-toggle-btn"
       @click.stop="toggleTheme"
-      :aria-label="isDark ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'"
-      :title="isDark ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'"
+      :aria-label="isDark ? 'تغییر به پوسته روشن' : 'تغییر به پوسته تیره'"
+      :title="isDark ? 'تغییر به پوسته روشن' : 'تغییر به پوسته تیره'"
     >
       <svg v-if="isDark" class="icon-svg" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="5" />

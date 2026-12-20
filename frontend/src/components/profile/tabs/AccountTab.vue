@@ -32,12 +32,12 @@ async function onLogout() {
 
 async function onDeleteAccount() {
   if (!username.value || deleteAccountConfirm.value.trim() !== username.value) {
-    showToast('نام کاربری وارد شده صحیح نیست', 'error');
+    showToast('نام کاربری نادرست است', 'error');
     return;
   }
   const ok = await confirm({
     title: 'حذف دائمی حساب کاربری',
-    message: 'این عملیات غیرقابل بازگشت است و تمامی پیام‌ها و اطلاعات شما حذف خواهند شد. آیا اطمینان دارید؟',
+    message: 'این کار قابل بازگشت نیست و همه پیام‌ها و اطلاعات شما پاک خواهد شد. آیا اطمینان دارید؟',
     confirmText: 'حذف دائمی حساب',
     cancelText: 'انصراف',
     variant: 'danger',
@@ -81,7 +81,7 @@ async function onDeleteAccount() {
       خروج از حساب
     </button>
     <div class="danger-text">
-      برای حذف حساب، نام کاربری خود را وارد کنید. این عملیات غیرقابل بازگشت است.
+      برای حذف حساب، نام کاربری خود را وارد کنید. این کار قابل بازگشت نیست.
     </div>
     <input
       type="text"

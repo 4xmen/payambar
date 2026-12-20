@@ -20,7 +20,7 @@ describe('PayambarConversations', () => {
   describe('needsEncryptedPreviewHydration and conversationsNeedingPreviewHydration', () => {
     it('identifies conversations with placeholder encrypted preview when no local preview exists', () => {
       const convs = [
-        { id: 1, user_id: 10, username: 'u10', last_message_preview: 'پیام رمزنگاری شده' },
+        { id: 1, user_id: 10, username: 'u10', last_message_preview: 'پیام رمزنگاری‌شده' },
         { id: 2, user_id: 20, username: 'u20', last_message_preview: 'Hello' },
       ];
 
@@ -31,7 +31,7 @@ describe('PayambarConversations', () => {
 
     it('returns empty when local decrypted preview is present', () => {
       const convs = [
-        { id: 1, user_id: 10, username: 'u10', last_message_preview: 'پیام رمزنگاری شده' },
+        { id: 1, user_id: 10, username: 'u10', last_message_preview: 'پیام رمزنگاری‌شده' },
       ];
       const messages = {
         10: [{ id: 1, sender_id: 10, receiver_id: 1, content: 'Decrypted message', status: 'read', created_at: '' }],
