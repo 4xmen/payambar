@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useCall } from '@/composables/useCall';
-import { computeConnectionQuality } from '@/services/callQuality';
+import { applyVideoBitrate, computeConnectionQuality } from '@/services/callQuality';
 
 class MockTrack {
   kind: 'audio' | 'video';
@@ -74,14 +74,50 @@ describe('computeConnectionQuality', () => {
     expect(computeConnectionQuality(new Map(), { lost: 0, received: 0 }, true).quality).toBe(3);
     expect(computeConnectionQuality(new Map(), { lost: 0, received: 0 }, false).quality).toBe(0);
   });
+
+  it('prefers nominated succeeded candidate-pair and accounts for remote-inbound fractionLost', () => {
+    const res = computeConnectionQuality(
+      new Map([
+        ['cp-other', { type: 'candidate-pair', state: 'succeeded', nominated: false, currentRoundTripTime: 0.9 }],
+        ['cp-active', { type: 'candidate-pair', state: 'succeeded', nominated: true, currentRoundTripTime: 0.04 }],
+        ['rem', { type: 'remote-inbound-rtp', fractionLost: 0.1 }],
+      ]),
+      { lost: 0, received: 0 },
+      true
+    );
+    expect(res.quality).toBe(1);
+  });
+
+  it('applies video sender bitrate parameters for each quality tier', async () => {
+    const setParameters = vi.fn().mockResolvedValue(undefined);
+    const getParameters = vi.fn().mockReturnValue({ encodings: [{}] });
+    const pc = {
+      getSenders: () => [{ track: { kind: 'video' }, getParameters, setParameters }],
+    } as unknown as RTCPeerConnection;
+
+    expect(await applyVideoBitrate(pc, 0)).toBe(false);
+    expect(setParameters).not.toHaveBeenCalled();
+
+    expect(await applyVideoBitrate(pc, 1)).toBe(true);
+    expect(setParameters).toHaveBeenCalledWith({
+      encodings: [{ maxBitrate: 180000, scaleResolutionDownBy: 2 }],
+    });
+
+    expect(await applyVideoBitrate(pc, 4)).toBe(true);
+    expect(setParameters).toHaveBeenLastCalledWith({
+      encodings: [{ maxBitrate: 1500000, scaleResolutionDownBy: 1 }],
+    });
+  });
 });
 
 describe('useCall', () => {
   let lastPeerConnection: any = null;
   let replaceTrackMock: ReturnType<typeof vi.fn>;
+  let setParametersMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     replaceTrackMock = vi.fn().mockResolvedValue(undefined);
+    setParametersMock = vi.fn().mockResolvedValue(undefined);
     lastPeerConnection = null;
 
     vi.stubGlobal('MediaStream', MockMediaStream);
@@ -103,6 +139,8 @@ describe('useCall', () => {
       'RTCPeerConnection',
       class {
         remoteDescription: any = null;
+        localDescription: any = null;
+        signalingState = 'stable';
         connectionState = 'new';
         iceConnectionState = 'new';
         onconnectionstatechange: any = null;
@@ -110,13 +148,19 @@ describe('useCall', () => {
         onicecandidate: any = null;
         ontrack: any = null;
         getStats: any = vi.fn().mockResolvedValue(new Map());
+        restartIce: any = vi.fn();
         private senders: any[] = [];
 
         constructor() {
           lastPeerConnection = this;
         }
         addTrack(track: MockTrack) {
-          this.senders.push({ track, replaceTrack: replaceTrackMock });
+          this.senders.push({
+            track,
+            replaceTrack: replaceTrackMock,
+            getParameters: () => ({ encodings: [{}] }),
+            setParameters: setParametersMock,
+          });
         }
         getSenders() {
           return this.senders;
@@ -127,11 +171,22 @@ describe('useCall', () => {
         createAnswer() {
           return Promise.resolve({ type: 'answer', sdp: 'mock-answer' });
         }
-        setLocalDescription() {
+        setLocalDescription(desc: any) {
+          this.localDescription = desc;
+          if (desc?.type === 'offer') {
+            this.signalingState = 'have-local-offer';
+          } else if (desc?.type === 'answer' || desc?.type === 'rollback') {
+            this.signalingState = 'stable';
+          }
           return Promise.resolve();
         }
         setRemoteDescription(desc: any) {
           this.remoteDescription = desc;
+          if (desc?.type === 'offer') {
+            this.signalingState = 'have-remote-offer';
+          } else if (desc?.type === 'answer') {
+            this.signalingState = 'stable';
+          }
           return Promise.resolve();
         }
         close() {}
@@ -351,5 +406,166 @@ describe('useCall', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('triggers ICE restart renegotiation on disconnect and recovers when answer arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      const audioTrack = new MockTrack('audio');
+      const videoTrack = new MockTrack('video');
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia: vi.fn().mockResolvedValue(new MockMediaStream([audioTrack, videoTrack])),
+        },
+      });
+
+      const call = useCall();
+      const sendWs = vi.fn();
+      call.configureCallTransport({ sendWsMessage: sendWs, isWsConnected: () => true });
+
+      await call.startCall({ receiverId: 21, username: 'ali', callType: 'video' });
+      await call.handleCallAnswer({ type: 'answer', sdp: 'initial-answer' });
+
+      lastPeerConnection.connectionState = 'connected';
+      lastPeerConnection.onconnectionstatechange();
+      expect(call.callConnectionState.value).toBe('connected');
+
+      sendWs.mockClear();
+      lastPeerConnection.connectionState = 'disconnected';
+      lastPeerConnection.onconnectionstatechange();
+      expect(call.callConnectionState.value).toBe('reconnecting');
+      expect(sendWs).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(lastPeerConnection.restartIce).toHaveBeenCalledTimes(1);
+      expect(sendWs).toHaveBeenCalledWith({
+        type: 'call_renegotiate',
+        receiver_id: 21,
+        payload: { description: { type: 'offer', sdp: 'mock-offer' } },
+      });
+
+      await call.handleRenegotiate(21, {
+        description: { type: 'answer', sdp: 'renegotiate-answer' },
+      });
+      expect(lastPeerConnection.remoteDescription).toEqual({
+        type: 'answer',
+        sdp: 'renegotiate-answer',
+      });
+
+      lastPeerConnection.connectionState = 'connected';
+      lastPeerConnection.onconnectionstatechange();
+      expect(call.callConnectionState.value).toBe('connected');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defers ICE restart while WS is offline, resumes on reconnect, and ends call after grace timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const audioTrack = new MockTrack('audio');
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia: vi.fn().mockResolvedValue(new MockMediaStream([audioTrack])),
+        },
+      });
+
+      let wsOnline = true;
+      const call = useCall();
+      const sendWs = vi.fn();
+      call.configureCallTransport({
+        sendWsMessage: sendWs,
+        isWsConnected: () => wsOnline,
+      });
+
+      await call.startCall({ receiverId: 33, username: 'reza', callType: 'audio' });
+      await call.handleCallAnswer({ type: 'answer', sdp: 'initial-answer' });
+      lastPeerConnection.connectionState = 'connected';
+      lastPeerConnection.onconnectionstatechange();
+
+      sendWs.mockClear();
+      wsOnline = false;
+      lastPeerConnection.connectionState = 'failed';
+      lastPeerConnection.onconnectionstatechange();
+
+      expect(call.activeCall.value).not.toBeNull();
+      expect(call.callConnectionState.value).toBe('reconnecting');
+      expect(sendWs).not.toHaveBeenCalled();
+
+      wsOnline = true;
+      call.handleNetworkResume();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(sendWs).toHaveBeenCalledWith({
+        type: 'call_renegotiate',
+        receiver_id: 33,
+        payload: { description: { type: 'offer', sdp: 'mock-offer' } },
+      });
+
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(call.activeCall.value).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('handles incoming call_renegotiate offer with polite rollback', async () => {
+    const audioTrack = new MockTrack('audio');
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia: vi.fn().mockResolvedValue(new MockMediaStream([audioTrack])),
+      },
+    });
+
+    const call = useCall();
+    const sendWs = vi.fn();
+    call.configureCallTransport({ sendWsMessage: sendWs, isWsConnected: () => true });
+
+    call.setIncomingCall({
+      sender_id: 77,
+      username: 'sara',
+      offer: { type: 'offer', sdp: 'caller-offer' },
+      callType: 'audio',
+    });
+    await call.acceptCall();
+
+    sendWs.mockClear();
+    lastPeerConnection.signalingState = 'have-local-offer';
+    await call.handleRenegotiate(77, {
+      description: { type: 'offer', sdp: 'caller-restart-offer' },
+    });
+
+    expect(sendWs).toHaveBeenCalledWith({
+      type: 'call_renegotiate',
+      receiver_id: 77,
+      payload: { description: { type: 'answer', sdp: 'mock-answer' } },
+    });
+  });
+
+  it('ignores media state, hangup, and ice candidates from non-peer senders', async () => {
+    const audioTrack = new MockTrack('audio');
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia: vi.fn().mockResolvedValue(new MockMediaStream([audioTrack])),
+      },
+    });
+
+    const call = useCall();
+    call.configureCallTransport({ sendWsMessage: vi.fn() });
+    await call.startCall({ receiverId: 50, username: 'mina', callType: 'video' });
+    await call.handleCallAnswer({ type: 'answer', sdp: 'ans' });
+
+    call.handleRemoteMediaState(999, { cameraOff: true });
+    expect(call.remoteCameraOff.value).toBe(false);
+
+    await call.handleIncomingIceCandidate(999, { candidate: 'c1' });
+    call.handleRemoteHangup(999);
+    expect(call.activeCall.value).not.toBeNull();
+
+    call.handleRemoteMediaState(50, { cameraOff: true });
+    expect(call.remoteCameraOff.value).toBe(true);
+
+    call.handleRemoteHangup(50);
+    expect(call.activeCall.value).toBeNull();
   });
 });

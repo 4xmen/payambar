@@ -5,22 +5,26 @@ import { formatRecordingDuration } from '../services/funcs';
 import {
   cleanupMediaSession,
   dismissCallNotification,
-  fetchWebRTCConfig as fetchWebRTCConfigApi,
+  fetchWebRTCConfig,
   setupMediaSession,
 } from '../services/webrtc';
 import {
   acquireCallMedia,
   cleanupRemoteAudioElement,
+  createMicLevelMonitor,
   prepareRemoteAudioElement,
   replaceCameraTrack,
   setStreamTracksEnabled,
   type CameraFacingMode,
+  type MicLevelMonitor,
 } from '../services/callMedia';
 import {
+  applyVideoBitrate,
   computeConnectionQuality,
   type ConnectionQualityLevel,
   type PacketStatsSnapshot,
 } from '../services/callQuality';
+import { createCallRecovery } from '../services/callRecovery';
 import { playRingback, playRingtone, stopAllSounds } from '../services/sound';
 import { useToast } from './useToast';
 
@@ -29,9 +33,12 @@ export type { CameraFacingMode, ConnectionQualityLevel };
 
 type SendWsMessage = (msg: Record<string, unknown>) => void;
 type SaveCallLog = (otherUserId: number, text: string) => void;
+type IsWsConnected = () => boolean;
+type GetAuthToken = () => string | null;
 
 const iceServers = ref<RTCIceServer[]>([]);
 let iceConfigPromise: Promise<void> | null = null;
+let iceConfigLoaded = false;
 const localStream = shallowRef<MediaStream | null>(null);
 const remoteVideoStream = shallowRef<MediaStream | null>(null);
 const peerConnection = shallowRef<RTCPeerConnection | null>(null);
@@ -53,50 +60,48 @@ const callDuration = ref<string>('');
 
 let sendWsMessageFn: SendWsMessage | undefined;
 let saveCallLogFn: SaveCallLog | undefined;
-let callTimer: any = null;
+let isWsConnectedFn: IsWsConnected | undefined;
+let getAuthTokenFn: GetAuthToken | undefined;
+let callTimer: ReturnType<typeof setInterval> | null = null;
 let callStartTime: number | null = null;
 let wakeLockSentinel: any = null;
-let outgoingTimeoutTimer: any = null;
-let incomingTimeoutTimer: any = null;
-let micMonitorTimer: any = null;
-let micMonitorCtx: AudioContext | null = null;
-let qualityMonitorTimer: any = null;
+let outgoingTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+let incomingTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+let micMonitor: MicLevelMonitor | null = null;
+let qualityMonitorTimer: ReturnType<typeof setInterval> | null = null;
 let prevStatsSnapshot: PacketStatsSnapshot = { lost: 0, received: 0 };
+let lastAppliedVideoQuality: ConnectionQualityLevel | null = null;
+
+function isPeerInCall(senderId: number, includeIncoming: boolean): boolean {
+  const id = Number(senderId);
+  if (activeCall.value && Number(activeCall.value.user_id) === id) return true;
+  if (outgoingCall.value && Number(outgoingCall.value.receiver_id) === id) return true;
+  if (includeIncoming && incomingCall.value && Number(incomingCall.value.sender_id) === id) {
+    return true;
+  }
+  return false;
+}
+
+async function flushPendingIceCandidates() {
+  if (!peerConnection.value || !peerConnection.value.remoteDescription) return;
+  const pending = pendingIceCandidates.value.splice(0);
+  for (const candidate of pending) {
+    try {
+      await peerConnection.value.addIceCandidate(new RTCIceCandidate(candidate));
+    } catch (err) {
+      console.error('[WebRTC] flush addIceCandidate failed:', err);
+    }
+  }
+}
+
+async function syncVideoBitrate(pc: RTCPeerConnection, quality: ConnectionQualityLevel) {
+  if (quality === 0 || quality === lastAppliedVideoQuality) return;
+  if (await applyVideoBitrate(pc, quality)) {
+    lastAppliedVideoQuality = quality;
+  }
+}
 
 export function useCall() {
-  function configureCallTransport(options: {
-    sendWsMessage?: SendWsMessage;
-    onSaveCallLog?: SaveCallLog;
-  }) {
-    if (options.sendWsMessage) {
-      sendWsMessageFn = options.sendWsMessage;
-    }
-    if (options.onSaveCallLog) {
-      saveCallLogFn = options.onSaveCallLog;
-    }
-  }
-
-  async function loadWebRTCConfig(token: string) {
-    if (!token) return;
-    iceConfigPromise = fetchWebRTCConfigApi(API_URL, token)
-      .then((servers) => {
-        iceServers.value = servers;
-      })
-      .finally(() => {
-        iceConfigPromise = null;
-      });
-    await iceConfigPromise;
-  }
-
-  async function ensureIceServers() {
-    if (iceConfigPromise) {
-      await iceConfigPromise;
-    }
-    if (iceServers.value.length === 0) {
-      iceServers.value = [{ urls: 'stun:stun.l.google.com:19302' }];
-    }
-  }
-
   function clearCallTimeouts() {
     if (outgoingTimeoutTimer) {
       clearTimeout(outgoingTimeoutTimer);
@@ -132,6 +137,7 @@ export function useCall() {
       qualityMonitorTimer = null;
     }
     prevStatsSnapshot = { lost: 0, received: 0 };
+    lastAppliedVideoQuality = null;
     connectionQuality.value = 0;
   }
 
@@ -152,6 +158,9 @@ export function useCall() {
       );
       prevStatsSnapshot = result.next;
       connectionQuality.value = result.quality;
+      if (activeCall.value?.callType === 'video' && callConnectionState.value === 'connected') {
+        await syncVideoBitrate(pc, result.quality);
+      }
     } catch {
       connectionQuality.value = callConnectionState.value === 'connected' ? 3 : 0;
     }
@@ -186,41 +195,9 @@ export function useCall() {
   }
 
   function stopMicMonitor() {
-    if (micMonitorTimer) {
-      clearInterval(micMonitorTimer);
-      micMonitorTimer = null;
-    }
-    if (micMonitorCtx) {
-      micMonitorCtx.close().catch(() => {});
-      micMonitorCtx = null;
-    }
-    isSpeaking.value = false;
-  }
-
-  function startMicMonitor(stream: MediaStream) {
-    stopMicMonitor();
-    try {
-      const Ctx = typeof window !== 'undefined' && (window.AudioContext || (window as any).webkitAudioContext);
-      if (!Ctx) return;
-      micMonitorCtx = new Ctx();
-      const analyser = micMonitorCtx.createAnalyser();
-      analyser.fftSize = 256;
-      micMonitorCtx.createMediaStreamSource(stream).connect(analyser);
-      const data = new Uint8Array(analyser.fftSize);
-      micMonitorTimer = setInterval(() => {
-        if (isMuted.value) {
-          isSpeaking.value = false;
-          return;
-        }
-        analyser.getByteTimeDomainData(data);
-        let peak = 0;
-        for (let i = 0; i < data.length; i++) {
-          peak = Math.max(peak, Math.abs(data[i] - 128) / 128);
-        }
-        isSpeaking.value = peak > 0.04;
-      }, 150);
-    } catch {
-      isSpeaking.value = false;
+    if (micMonitor) {
+      micMonitor.stop();
+      micMonitor = null;
     }
   }
 
@@ -242,6 +219,120 @@ export function useCall() {
         cameraOff: isCameraOff.value,
       },
     });
+  }
+
+  function endCall({ isInitiator = true }: { isInitiator?: boolean } = {}) {
+    clearCallTimeouts();
+    recovery.reset();
+    stopMicMonitor();
+    stopAllSounds();
+    releaseWakeLock();
+    cleanupMediaSession();
+    dismissCallNotification();
+    resetMediaState();
+    pendingAutoAnswer.value = false;
+
+    if (activeCall.value) {
+      if (isInitiator) {
+        sendWsMessageFn?.({
+          type: 'call_hangup',
+          receiver_id: Number(activeCall.value.user_id),
+        });
+        const durationText = callDuration.value ? ` (${callDuration.value})` : '';
+        const label = activeCall.value.callType === 'video' ? 'تماس تصویری' : 'تماس صوتی';
+        saveCallLogFn?.(activeCall.value.user_id, `${label}${durationText}`);
+      }
+    } else if (outgoingCall.value) {
+      if (isInitiator) {
+        sendWsMessageFn?.({
+          type: 'call_hangup',
+          receiver_id: Number(outgoingCall.value.receiver_id),
+        });
+        saveCallLogFn?.(outgoingCall.value.receiver_id, 'تماس ناموفق');
+      }
+    }
+
+    if (peerConnection.value) {
+      peerConnection.value.close();
+      peerConnection.value = null;
+    }
+    if (localStream.value) {
+      localStream.value.getTracks().forEach((t) => t.stop());
+      localStream.value = null;
+    }
+    remoteVideoStream.value = null;
+    cleanupRemoteAudioElement();
+
+    pendingIceCandidates.value = [];
+    stopCallTimer();
+    stopQualityMonitor();
+    callConnectionState.value = 'connecting';
+    activeCall.value = null;
+    outgoingCall.value = null;
+    incomingCall.value = null;
+  }
+
+  const recovery = createCallRecovery({
+    getPeerConnection: () => peerConnection.value,
+    getActivePeerId: () => (activeCall.value ? Number(activeCall.value.user_id) : null),
+    isReconnecting: () => callConnectionState.value === 'reconnecting',
+    isWsConnected: () => (isWsConnectedFn ? isWsConnectedFn() : true),
+    sendWsMessage: (msg) => sendWsMessageFn?.(msg),
+    flushPendingIceCandidates,
+    onEnterReconnecting: () => {
+      callConnectionState.value = 'reconnecting';
+      connectionQuality.value = 1;
+      prevStatsSnapshot = { lost: 0, received: 0 };
+      if (activeCall.value?.callType === 'video' && peerConnection.value) {
+        void syncVideoBitrate(peerConnection.value, 1);
+      }
+    },
+    onRecoveryTimeout: () => {
+      useToast().showToast('ارتباط تماس قطع شد', 'error');
+      endCall({ isInitiator: true });
+    },
+  });
+
+  function configureCallTransport(options: {
+    sendWsMessage?: SendWsMessage;
+    onSaveCallLog?: SaveCallLog;
+    isWsConnected?: IsWsConnected;
+    getAuthToken?: GetAuthToken;
+  }) {
+    if (options.sendWsMessage) sendWsMessageFn = options.sendWsMessage;
+    if (options.onSaveCallLog) saveCallLogFn = options.onSaveCallLog;
+    if (options.isWsConnected) isWsConnectedFn = options.isWsConnected;
+    if (options.getAuthToken) getAuthTokenFn = options.getAuthToken;
+  }
+
+  async function loadWebRTCConfig(token: string) {
+    if (!token) return;
+    iceConfigPromise = fetchWebRTCConfig(API_URL, token)
+      .then((servers) => {
+        if (servers) {
+          iceServers.value = servers;
+          iceConfigLoaded = true;
+        }
+      })
+      .finally(() => {
+        iceConfigPromise = null;
+      });
+    await iceConfigPromise;
+  }
+
+  async function ensureIceServers() {
+    if (iceConfigPromise) {
+      await iceConfigPromise;
+    }
+    if (!iceConfigLoaded) {
+      const token = getAuthTokenFn?.();
+      if (token) {
+        await loadWebRTCConfig(token);
+      }
+    }
+    if (iceServers.value.length === 0) {
+      iceServers.value = [{ urls: 'stun:stun.l.google.com:19302' }];
+    }
   }
 
   function toggleMute(): boolean {
@@ -270,36 +361,30 @@ export function useCall() {
     if (!localStream.value || !peerConnection.value || isCameraOff.value) {
       return facingMode.value;
     }
-    const updated = await replaceCameraTrack(
-      localStream.value,
-      peerConnection.value,
-      facingMode.value
-    );
-    localStream.value = updated.stream;
-    facingMode.value = updated.facingMode;
+    try {
+      const updated = await replaceCameraTrack(
+        localStream.value,
+        peerConnection.value,
+        facingMode.value
+      );
+      localStream.value = updated.stream;
+      facingMode.value = updated.facingMode;
+    } catch (err) {
+      console.warn('[WebRTC] Switch camera failed:', err);
+      useToast().showToast('تغییر دوربین ناموفق بود', 'warning');
+    }
     return facingMode.value;
   }
 
-  function handleRemoteMediaState(payload?: { cameraOff?: boolean }) {
+  function handleRemoteMediaState(senderId: number, payload?: { cameraOff?: boolean }) {
+    if (!isPeerInCall(senderId, false)) return;
     if (payload && typeof payload.cameraOff === 'boolean') {
       remoteCameraOff.value = payload.cameraOff;
     }
   }
 
-  async function flushPendingIceCandidates() {
-    if (!peerConnection.value || !peerConnection.value.remoteDescription) return;
-    const pending = pendingIceCandidates.value.splice(0);
-    for (const candidate of pending) {
-      try {
-        await peerConnection.value.addIceCandidate(new RTCIceCandidate(candidate));
-      } catch (err) {
-        console.error('[WebRTC] flush addIceCandidate failed:', err);
-      }
-    }
-  }
-
-  async function handleIncomingIceCandidate(candidate: RTCIceCandidateInit) {
-    if (!candidate) return;
+  async function handleIncomingIceCandidate(senderId: number, candidate: RTCIceCandidateInit) {
+    if (!candidate || !isPeerInCall(senderId, true)) return;
     if (!peerConnection.value || !peerConnection.value.remoteDescription) {
       pendingIceCandidates.value.push(candidate);
       return;
@@ -311,12 +396,20 @@ export function useCall() {
     }
   }
 
+  function handleRemoteHangup(senderId: number) {
+    if (isPeerInCall(senderId, true)) {
+      endCall({ isInitiator: false });
+    }
+  }
+
   function setupPeerConnection(otherUserId: number) {
     const pc = new RTCPeerConnection({ iceServers: iceServers.value });
     peerConnection.value = pc;
 
     const handleConnected = () => {
       if (peerConnection.value !== pc) return;
+      const wasReconnecting = callConnectionState.value === 'reconnecting';
+      recovery.onConnected();
       callConnectionState.value = 'connected';
       if (!callStartTime) {
         startCallTimer();
@@ -324,10 +417,17 @@ export function useCall() {
       if (!qualityMonitorTimer) {
         startQualityMonitor();
       }
+      if (wasReconnecting && activeCall.value?.callType === 'video') {
+        sendMediaState();
+      }
     };
 
     const handleFailed = () => {
       if (peerConnection.value !== pc) return;
+      if (activeCall.value) {
+        recovery.onFailed();
+        return;
+      }
       useToast().showToast('ارتباط تماس قطع شد', 'error');
       endCall({ isInitiator: true });
     };
@@ -337,9 +437,7 @@ export function useCall() {
       if (pc.connectionState === 'connected') {
         handleConnected();
       } else if (pc.connectionState === 'disconnected') {
-        callConnectionState.value = 'reconnecting';
-        connectionQuality.value = 1;
-        pc.restartIce?.();
+        recovery.onDisconnected();
       } else if (pc.connectionState === 'failed') {
         handleFailed();
       }
@@ -350,9 +448,7 @@ export function useCall() {
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         handleConnected();
       } else if (pc.iceConnectionState === 'disconnected' && callConnectionState.value === 'connected') {
-        callConnectionState.value = 'reconnecting';
-        connectionQuality.value = 1;
-        pc.restartIce?.();
+        recovery.onDisconnected();
       } else if (pc.iceConnectionState === 'failed' && pc.connectionState !== 'failed') {
         handleFailed();
       }
@@ -393,7 +489,13 @@ export function useCall() {
     ]);
     hasMultipleCameras.value = media.hasMultipleCameras;
     localStream.value = media.stream;
-    startMicMonitor(media.stream);
+    stopMicMonitor();
+    micMonitor = createMicLevelMonitor(media.stream, {
+      isMuted: () => isMuted.value,
+      onSpeakingChange: (speaking) => {
+        isSpeaking.value = speaking;
+      },
+    });
     await acquireWakeLock();
     setupPeerConnection(peerId);
     media.stream.getTracks().forEach((track) => {
@@ -418,6 +520,7 @@ export function useCall() {
     if (activeCall.value || outgoingCall.value || incomingCall.value) return;
 
     clearCallTimeouts();
+    recovery.reset(false);
     resetMediaState();
 
     outgoingCall.value = {
@@ -489,6 +592,7 @@ export function useCall() {
   async function acceptCall() {
     if (!incomingCall.value) return;
     clearCallTimeouts();
+    recovery.reset(true);
     stopMicMonitor();
     stopAllSounds();
     resetMediaState();
@@ -549,6 +653,7 @@ export function useCall() {
 
   function rejectCall() {
     clearCallTimeouts();
+    recovery.reset();
     stopMicMonitor();
     stopAllSounds();
     dismissCallNotification();
@@ -560,56 +665,6 @@ export function useCall() {
     });
     saveCallLogFn?.(incomingCall.value.sender_id, 'تماس ناموفق');
     pendingIceCandidates.value = [];
-    incomingCall.value = null;
-  }
-
-  function endCall({ isInitiator = true }: { isInitiator?: boolean } = {}) {
-    clearCallTimeouts();
-    stopMicMonitor();
-    stopAllSounds();
-    releaseWakeLock();
-    cleanupMediaSession();
-    dismissCallNotification();
-    resetMediaState();
-    pendingAutoAnswer.value = false;
-
-    if (activeCall.value) {
-      if (isInitiator) {
-        sendWsMessageFn?.({
-          type: 'call_hangup',
-          receiver_id: Number(activeCall.value.user_id),
-        });
-        const durationText = callDuration.value ? ` (${callDuration.value})` : '';
-        const label = activeCall.value.callType === 'video' ? 'تماس تصویری' : 'تماس صوتی';
-        saveCallLogFn?.(activeCall.value.user_id, `${label}${durationText}`);
-      }
-    } else if (outgoingCall.value) {
-      if (isInitiator) {
-        sendWsMessageFn?.({
-          type: 'call_hangup',
-          receiver_id: Number(outgoingCall.value.receiver_id),
-        });
-        saveCallLogFn?.(outgoingCall.value.receiver_id, 'تماس ناموفق');
-      }
-    }
-
-    if (peerConnection.value) {
-      peerConnection.value.close();
-      peerConnection.value = null;
-    }
-    if (localStream.value) {
-      localStream.value.getTracks().forEach((t) => t.stop());
-      localStream.value = null;
-    }
-    remoteVideoStream.value = null;
-    cleanupRemoteAudioElement();
-
-    pendingIceCandidates.value = [];
-    stopCallTimer();
-    stopQualityMonitor();
-    callConnectionState.value = 'connecting';
-    activeCall.value = null;
-    outgoingCall.value = null;
     incomingCall.value = null;
   }
 
@@ -675,6 +730,9 @@ export function useCall() {
     switchCamera,
     handleRemoteMediaState,
     handleIncomingIceCandidate,
+    handleRemoteHangup,
     flushPendingIceCandidates,
+    handleRenegotiate: recovery.handleRenegotiate,
+    handleNetworkResume: recovery.onNetworkResume,
   };
 }

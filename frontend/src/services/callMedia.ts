@@ -130,3 +130,59 @@ export function cleanupRemoteAudioElement(): void {
     remoteAudio.remove();
   }
 }
+
+export interface MicLevelMonitor {
+  stop: () => void;
+}
+
+export function createMicLevelMonitor(
+  stream: MediaStream,
+  options: {
+    isMuted: () => boolean;
+    onSpeakingChange: (speaking: boolean) => void;
+  }
+): MicLevelMonitor {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let ctx: AudioContext | null = null;
+
+  try {
+    const Ctx =
+      typeof window !== 'undefined' &&
+      (window.AudioContext || (window as any).webkitAudioContext);
+    if (Ctx) {
+      ctx = new Ctx();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      timer = setInterval(() => {
+        if (options.isMuted()) {
+          options.onSpeakingChange(false);
+          return;
+        }
+        analyser.getByteTimeDomainData(data);
+        let peak = 0;
+        for (let i = 0; i < data.length; i++) {
+          peak = Math.max(peak, Math.abs(data[i] - 128) / 128);
+        }
+        options.onSpeakingChange(peak > 0.04);
+      }, 150);
+    }
+  } catch {
+    options.onSpeakingChange(false);
+  }
+
+  return {
+    stop() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      if (ctx) {
+        ctx.close().catch(() => {});
+        ctx = null;
+      }
+      options.onSpeakingChange(false);
+    },
+  };
+}

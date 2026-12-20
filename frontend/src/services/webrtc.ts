@@ -4,7 +4,7 @@ import { authHeaders } from './api';
 export async function fetchWebRTCConfig(
   apiUrl: string,
   token: string
-): Promise<RTCIceServer[]> {
+): Promise<RTCIceServer[] | null> {
   try {
     const res = await fetch(`${apiUrl}/webrtc/config`, {
       headers: authHeaders(token),
@@ -16,7 +16,7 @@ export async function fetchWebRTCConfig(
   } catch (err) {
     console.error('Error fetching WebRTC config:', err);
   }
-  return [{ urls: 'stun:stun.l.google.com:19302' }];
+  return null;
 }
 
 export function setupMediaSession(
@@ -45,7 +45,6 @@ export function cleanupMediaSession(): void {
     try {
       navigator.mediaSession.playbackState = 'none';
     } catch {
-      // ignore
     }
   }
 }
@@ -62,6 +61,5 @@ export async function dismissCallNotification(): Promise<void> {
       });
     }
   } catch {
-    // ignore
   }
 }

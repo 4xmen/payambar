@@ -371,6 +371,30 @@ describe('Component Unit Tests', () => {
       await expandBtn.trigger('click');
       expect(wrapper.emitted('expand-video')).toBeTruthy();
     });
+
+    it('prioritizes reconnecting status and shows signal bars even when callDuration is set', () => {
+      const wrapper = mount(ActiveCallBar, {
+        props: {
+          activeCall: {
+            user_id: 10,
+            username: 'reza',
+            displayName: 'رضا',
+            callType: 'audio',
+          },
+          callDuration: '03:12',
+          connectionState: 'reconnecting',
+          connectionQuality: 1,
+          chatListOpen: false,
+          currentConversationId: 10,
+        },
+      });
+
+      expect(wrapper.text()).toContain('در حال اتصال مجدد...');
+      expect(wrapper.text()).not.toContain('03:12');
+      const signalBars = wrapper.find('.signal-bars');
+      expect(signalBars.exists()).toBe(true);
+      expect(signalBars.classes()).toContain('is-poor');
+    });
   });
 
   describe('IncomingCallModal.vue', () => {

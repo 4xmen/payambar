@@ -48,6 +48,8 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
   call.configureCallTransport({
     sendWsMessage: sendWsJson,
     onSaveCallLog: options?.onSaveCallLog,
+    isWsConnected: () => wsConnected.value,
+    getAuthToken: () => auth.token.value,
   });
 
   function closeWebSocket(intentional = true) {
@@ -106,6 +108,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         wsConnected.value = true;
         if (shouldRefresh && auth.token.value) {
           convs.loadConversationsList(auth.token.value, msgs.messages);
+          call.handleNetworkResume();
         }
       },
       onMessage: (data) => {
@@ -214,15 +217,11 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         await call.handleCallAnswer(data.payload.answer);
       }
     } else if (data.type === 'call_media_state') {
-      const senderId = Number(data.sender_id);
-      if (
-        (call.activeCall.value && Number(call.activeCall.value.user_id) === senderId) ||
-        (call.outgoingCall.value && Number(call.outgoingCall.value.receiver_id) === senderId)
-      ) {
-        call.handleRemoteMediaState(data.payload);
-      }
+      call.handleRemoteMediaState(Number(data.sender_id), data.payload);
+    } else if (data.type === 'call_renegotiate') {
+      await call.handleRenegotiate(Number(data.sender_id), data.payload);
     } else if (data.type === 'ice_candidate') {
-      await call.handleIncomingIceCandidate(data.payload?.candidate);
+      await call.handleIncomingIceCandidate(Number(data.sender_id), data.payload?.candidate);
     } else if (data.type === 'call_reject') {
       if (
         call.outgoingCall.value &&
@@ -241,13 +240,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         }
       }
     } else if (data.type === 'call_hangup') {
-      if (
-        (call.activeCall.value && Number(call.activeCall.value.user_id) === Number(data.sender_id)) ||
-        (call.incomingCall.value && Number(call.incomingCall.value.sender_id) === Number(data.sender_id)) ||
-        (call.outgoingCall.value && Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id))
-      ) {
-        call.endCall({ isInitiator: false });
-      }
+      call.handleRemoteHangup(Number(data.sender_id));
     } else if (data.type === 'message') {
       const normalizedMessage = await e2ee.maybeDecryptMessage(
         auth.token.value || '',

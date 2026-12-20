@@ -509,7 +509,7 @@ func (c *Client) readPump() {
 			c.handleMarkDelivered(&event)
 		case "mark_read":
 			c.handleMarkRead(&event)
-		case "call_offer", "call_answer", "ice_candidate", "call_reject", "call_hangup", "call_ringing", "call_media_state", "typing":
+		case "call_offer", "call_answer", "call_renegotiate", "ice_candidate", "call_reject", "call_hangup", "call_ringing", "call_media_state", "typing":
 			c.handleSignalingEvent(&event)
 		}
 	}

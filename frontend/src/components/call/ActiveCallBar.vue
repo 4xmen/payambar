@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { ActiveCall } from '../../types';
-import type { CallConnectionState } from '../../composables/useCall';
+import type { CallConnectionState, ConnectionQualityLevel } from '../../composables/useCall';
 import CallIcon from './CallIcon.vue';
+import SignalBars from './SignalBars.vue';
 
-defineProps<{
+const props = defineProps<{
   activeCall: ActiveCall;
   callDuration: string;
   connectionState?: CallConnectionState;
+  connectionQuality?: ConnectionQualityLevel;
   chatListOpen: boolean;
   currentConversationId: number | null;
   isMuted?: boolean;
@@ -19,6 +22,17 @@ const emit = defineEmits<{
   (e: 'toggle-mute'): void;
   (e: 'expand-video'): void;
 }>();
+
+const statusBadgeText = computed(() => {
+  if (props.connectionState === 'reconnecting') return 'در حال اتصال مجدد...';
+  if (props.callDuration) return props.callDuration;
+  if (props.connectionState === 'connecting') return 'در حال اتصال...';
+  return '';
+});
+
+const showSignalBars = computed(() => {
+  return props.connectionState === 'reconnecting' || (props.connectionQuality ?? 0) > 0;
+});
 </script>
 
 <template>
@@ -28,9 +42,18 @@ const emit = defineEmits<{
       <span class="active-call-title">
         در حال مکالمه با {{ activeCall.displayName || activeCall.username }}
       </span>
-      <span v-if="callDuration" class="call-timer-badge">{{ callDuration }}</span>
-      <span v-else-if="connectionState === 'reconnecting'" class="call-timer-badge">در حال اتصال مجدد...</span>
-      <span v-else-if="connectionState === 'connecting'" class="call-timer-badge">در حال اتصال...</span>
+      <span
+        v-if="statusBadgeText"
+        class="call-timer-badge"
+        :class="{ 'is-reconnecting': connectionState === 'reconnecting' }"
+      >
+        {{ statusBadgeText }}
+      </span>
+      <SignalBars
+        v-if="showSignalBars"
+        :connection-state="connectionState"
+        :connection-quality="connectionQuality"
+      />
     </div>
     <div class="active-call-actions">
       <button
@@ -69,3 +92,10 @@ const emit = defineEmits<{
     </div>
   </div>
 </template>
+
+<style scoped>
+.call-timer-badge.is-reconnecting {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fecaca;
+}
+</style>

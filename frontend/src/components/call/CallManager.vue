@@ -73,6 +73,7 @@ watch(
         :active-call="activeCall"
         :call-duration="callDuration"
         :connection-state="callConnectionState"
+        :connection-quality="connectionQuality"
         :chat-list-open="chatListOpen"
         :current-conversation-id="currentConversationId"
         :is-muted="isMuted"

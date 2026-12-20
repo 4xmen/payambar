@@ -46,23 +46,24 @@ const ws = useAppWebSocket({
 });
 
 // Network Status Composable
+function resumeSession() {
+  if (!auth.isAuthed.value || !auth.token.value) return;
+  convs.loadConversationsList(auth.token.value, msgs.messages);
+  ws.connectWebSocket();
+  if (ws.wsConnected.value) {
+    call.handleNetworkResume();
+  }
+}
+
 const { isOffline } = useNetworkStatus({
   onOffline: () => {
     ws.closeWebSocket(false);
   },
   onOnline: () => {
     ws.serverOffline.value = false;
-    if (auth.isAuthed.value && auth.token.value) {
-      convs.loadConversationsList(auth.token.value, msgs.messages);
-      ws.connectWebSocket();
-    }
+    resumeSession();
   },
-  onVisible: () => {
-    if (auth.isAuthed.value && auth.token.value) {
-      convs.loadConversationsList(auth.token.value, msgs.messages);
-      ws.connectWebSocket();
-    }
-  },
+  onVisible: resumeSession,
 });
 
 // Destructure reactive state for clean template consumption (avoids .value in template)

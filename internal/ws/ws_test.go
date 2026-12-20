@@ -961,4 +961,42 @@ func TestVideoCallSignalingAndMediaState(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("expected offline video call push notification")
 	}
+
+	client1.handleSignalingEvent(&InboundEvent{
+		Type:       "call_renegotiate",
+		ReceiverID: 2,
+		Payload: map[string]interface{}{
+			"description": map[string]interface{}{
+				"type": "offer",
+				"sdp":  "renegotiate-sdp",
+			},
+		},
+	})
+
+	select {
+	case raw := <-client2.send:
+		ev, ok := raw.(*MessageEvent)
+		if !ok || ev.Type != "call_renegotiate" {
+			t.Fatalf("expected call_renegotiate event, got %#v", raw)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("client2 did not receive call_renegotiate")
+	}
+
+	client1.handleSignalingEvent(&InboundEvent{
+		Type:       "call_renegotiate",
+		ReceiverID: 99,
+		Payload: map[string]interface{}{
+			"description": map[string]interface{}{
+				"type": "offer",
+				"sdp":  "offline-renegotiate",
+			},
+		},
+	})
+
+	select {
+	case callType := <-pushStub.ch:
+		t.Fatalf("unexpected push notification for call_renegotiate: %q", callType)
+	case <-time.After(30 * time.Millisecond):
+	}
 }
