@@ -14,8 +14,7 @@ const PRECACHE_URLS = [
   '/favicon-maskable-192.png',
   '/favicon-maskable-512.png',
   '/apple-touch-icon.png',
-  '/fonts/vazirmatn-arabic.woff2',
-  '/fonts/vazirmatn-latin.woff2',
+  '/fonts/Dastkhat-Variable.woff2',
   /*__PRECACHE_ASSETS__*/
 ];
 
