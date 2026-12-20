@@ -71,6 +71,7 @@ let micMonitor: MicLevelMonitor | null = null;
 let qualityMonitorTimer: ReturnType<typeof setInterval> | null = null;
 let prevStatsSnapshot: PacketStatsSnapshot = { lost: 0, received: 0 };
 let lastAppliedVideoQuality: ConnectionQualityLevel | null = null;
+let isSwitchingCamera = false;
 
 function isPeerInCall(senderId: number, includeIncoming: boolean): boolean {
   const id = Number(senderId);
@@ -207,6 +208,7 @@ export function useCall() {
     remoteCameraOff.value = false;
     facingMode.value = 'user';
     hasMultipleCameras.value = false;
+    isSwitchingCamera = false;
   }
 
   function sendMediaState(targetUserId?: number) {
@@ -358,20 +360,32 @@ export function useCall() {
   }
 
   async function switchCamera(): Promise<CameraFacingMode> {
-    if (!localStream.value || !peerConnection.value || isCameraOff.value) {
+    const targetStream = localStream.value;
+    const targetPc = peerConnection.value;
+    if (!targetStream || !targetPc || isCameraOff.value || isSwitchingCamera) {
       return facingMode.value;
     }
+    isSwitchingCamera = true;
     try {
       const updated = await replaceCameraTrack(
-        localStream.value,
-        peerConnection.value,
+        targetStream,
+        targetPc,
         facingMode.value
       );
+      if (peerConnection.value !== targetPc) {
+        updated.stream.getVideoTracks().forEach((t) => t.stop());
+        return facingMode.value;
+      }
       localStream.value = updated.stream;
       facingMode.value = updated.facingMode;
+      if (!updated.switched) {
+        useToast().showToast('تغییر دوربین ناموفق بود', 'warning');
+      }
     } catch (err) {
       console.warn('[WebRTC] Switch camera failed:', err);
       useToast().showToast('تغییر دوربین ناموفق بود', 'warning');
+    } finally {
+      isSwitchingCamera = false;
     }
     return facingMode.value;
   }

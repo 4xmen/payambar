@@ -6,8 +6,13 @@ class MockTrack {
   kind: 'audio' | 'video';
   enabled = true;
   stopped = false;
-  constructor(kind: 'audio' | 'video') {
+  settings: MediaTrackSettings;
+  constructor(kind: 'audio' | 'video', settings: MediaTrackSettings = {}) {
     this.kind = kind;
+    this.settings = settings;
+  }
+  getSettings() {
+    return this.settings;
   }
   stop() {
     this.stopped = true;
@@ -567,5 +572,140 @@ describe('useCall', () => {
 
     call.handleRemoteHangup(50);
     expect(call.activeCall.value).toBeNull();
+  });
+
+  it('stops active camera before requesting back camera and retries after NotReadableError', async () => {
+    vi.useFakeTimers();
+    try {
+      const audioTrack = new MockTrack('audio');
+      const frontVideo = new MockTrack('video', { deviceId: 'front-id', facingMode: 'user' });
+      const backVideo = new MockTrack('video', { deviceId: 'back-id', facingMode: 'environment' });
+
+      let callCount = 0;
+      const getUserMedia = vi.fn().mockImplementation(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new MockMediaStream([audioTrack, frontVideo]);
+        }
+        expect(frontVideo.stopped).toBe(true);
+        if (callCount === 2) {
+          const err = new Error('Camera busy');
+          err.name = 'NotReadableError';
+          throw err;
+        }
+        return new MockMediaStream([backVideo]);
+      });
+
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia,
+          enumerateDevices: vi.fn().mockResolvedValue([
+            { kind: 'videoinput', deviceId: 'front-id', label: 'Front Camera' },
+            { kind: 'videoinput', deviceId: 'back-id', label: 'Back Camera' },
+          ]),
+        },
+      });
+
+      const call = useCall();
+      call.configureCallTransport({ sendWsMessage: vi.fn() });
+      await call.startCall({ receiverId: 12, username: 'mina', callType: 'video' });
+      await call.handleCallAnswer({ type: 'answer', sdp: 'ans' });
+
+      const switchPromise = call.switchCamera();
+      await vi.advanceTimersByTimeAsync(150);
+      const nextFacing = await switchPromise;
+
+      expect(nextFacing).toBe('environment');
+      expect(call.facingMode.value).toBe('environment');
+      expect(replaceTrackMock).toHaveBeenCalledWith(backVideo);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to deviceId when exact facingMode fails during camera switch', async () => {
+    const audioTrack = new MockTrack('audio');
+    const frontVideo = new MockTrack('video', { deviceId: 'cam-front', facingMode: 'user' });
+    const backVideo = new MockTrack('video', { deviceId: 'cam-back', facingMode: 'environment' });
+
+    const getUserMedia = vi.fn().mockImplementation(async (constraints: any) => {
+      if (constraints?.audio) {
+        return new MockMediaStream([audioTrack, frontVideo]);
+      }
+      if (constraints?.video?.facingMode?.exact === 'environment') {
+        const err = new Error('Overconstrained');
+        err.name = 'OverconstrainedError';
+        throw err;
+      }
+      if (constraints?.video?.deviceId?.exact === 'cam-back') {
+        return new MockMediaStream([backVideo]);
+      }
+      throw new Error('Unexpected constraints');
+    });
+
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia,
+        enumerateDevices: vi.fn().mockResolvedValue([
+          { kind: 'videoinput', deviceId: 'cam-front', label: 'camera2 1, facing front' },
+          { kind: 'videoinput', deviceId: 'cam-back', label: 'camera2 0, facing back' },
+        ]),
+      },
+    });
+
+    const call = useCall();
+    call.configureCallTransport({ sendWsMessage: vi.fn() });
+    await call.startCall({ receiverId: 15, username: 'ali', callType: 'video' });
+    await call.handleCallAnswer({ type: 'answer', sdp: 'ans' });
+
+    const nextFacing = await call.switchCamera();
+    expect(nextFacing).toBe('environment');
+    expect(replaceTrackMock).toHaveBeenCalledWith(backVideo);
+  });
+
+  it('restores previous camera and keeps facingMode if fallback returns same camera', async () => {
+    const audioTrack = new MockTrack('audio');
+    const frontVideo = new MockTrack('video', { deviceId: 'cam-front', facingMode: 'user' });
+    const duplicateFront = new MockTrack('video', { deviceId: 'cam-front', facingMode: 'user' });
+    const restoredFront = new MockTrack('video', { deviceId: 'cam-front', facingMode: 'user' });
+
+    const getUserMedia = vi.fn().mockImplementation(async (constraints: any) => {
+      if (constraints?.audio) {
+        return new MockMediaStream([audioTrack, frontVideo]);
+      }
+      if (constraints?.video?.facingMode?.exact === 'environment') {
+        const err = new Error('Overconstrained');
+        err.name = 'OverconstrainedError';
+        throw err;
+      }
+      if (constraints?.video?.facingMode === 'environment') {
+        return new MockMediaStream([duplicateFront]);
+      }
+      if (constraints?.video?.deviceId?.exact === 'cam-front') {
+        return new MockMediaStream([restoredFront]);
+      }
+      throw new Error('Unexpected constraints');
+    });
+
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia,
+        enumerateDevices: vi.fn().mockResolvedValue([
+          { kind: 'videoinput', deviceId: 'cam-front', label: 'Front Camera' },
+        ]),
+      },
+    });
+
+    const call = useCall();
+    call.configureCallTransport({ sendWsMessage: vi.fn() });
+    await call.startCall({ receiverId: 18, username: 'sara', callType: 'video' });
+    await call.handleCallAnswer({ type: 'answer', sdp: 'ans' });
+
+    const nextFacing = await call.switchCamera();
+    expect(nextFacing).toBe('user');
+    expect(call.facingMode.value).toBe('user');
+    expect(duplicateFront.stopped).toBe(true);
+    expect(replaceTrackMock).toHaveBeenCalledWith(restoredFront);
+    expect(call.localStream.value?.getVideoTracks()).toEqual([restoredFront]);
   });
 });

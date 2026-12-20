@@ -16,7 +16,7 @@ export function buildVideoConstraints(
     facingMode: facing,
     width: { ideal: 1280 },
     height: { ideal: 720 },
-    frameRate: { ideal: 30, max: 30 },
+    frameRate: { ideal: 30 },
   };
 }
 
@@ -55,43 +55,198 @@ export async function acquireCallMedia(
   return { stream, hasVideo: false, fellBackToAudio: false, hasMultipleCameras: false };
 }
 
+function getErrorName(err: unknown): string | undefined {
+  if (err instanceof Error) return err.name;
+  if (err && typeof err === 'object' && 'name' in err) {
+    return String((err as { name: unknown }).name);
+  }
+  return undefined;
+}
+
+function isCameraBusyError(err: unknown): boolean {
+  const name = getErrorName(err);
+  return name === 'NotReadableError' || name === 'AbortError' || name === 'TrackStartError';
+}
+
+function isPermissionError(err: unknown): boolean {
+  const name = getErrorName(err);
+  return name === 'NotAllowedError' || name === 'SecurityError';
+}
+
+function findVideoSender(pc: RTCPeerConnection): RTCRtpSender | undefined {
+  const byTrack = pc.getSenders().find((s) => s.track?.kind === 'video');
+  if (byTrack) return byTrack;
+  if (typeof pc.getTransceivers === 'function') {
+    return pc.getTransceivers().find((t) => t.receiver?.track?.kind === 'video')?.sender;
+  }
+  return undefined;
+}
+
+async function tryGetVideoStream(constraints: MediaTrackConstraints): Promise<MediaStream | null> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ video: constraints });
+  } catch (err) {
+    if (isPermissionError(err)) {
+      throw err;
+    }
+    if (isCameraBusyError(err)) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      try {
+        return await navigator.mediaDevices.getUserMedia({ video: constraints });
+      } catch (retryErr) {
+        if (isPermissionError(retryErr)) {
+          throw retryErr;
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function findAlternativeCameraDeviceId(
+  nextMode: CameraFacingMode,
+  oldDeviceId?: string
+): Promise<string | null> {
+  try {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      return null;
+    }
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+    const candidates = oldDeviceId
+      ? videoInputs.filter((d) => d.deviceId !== oldDeviceId)
+      : videoInputs;
+    if (candidates.length === 0) {
+      return null;
+    }
+    const pattern = nextMode === 'environment' ? /back|rear|environment/i : /front|user/i;
+    const matched = candidates.find((d) => pattern.test(d.label || ''));
+    return (matched ?? candidates[0]).deviceId;
+  } catch {
+    return null;
+  }
+}
+
+function isSameCameraTrack(
+  track: MediaStreamTrack,
+  currentFacing: CameraFacingMode,
+  oldDeviceId?: string
+): boolean {
+  const settings = typeof track.getSettings === 'function' ? track.getSettings() : undefined;
+  if (!settings) return false;
+  if (oldDeviceId && settings.deviceId && settings.deviceId === oldDeviceId) {
+    return true;
+  }
+  if (settings.facingMode && settings.facingMode === currentFacing) {
+    return true;
+  }
+  return false;
+}
+
+function takeFirstVideoTrack(candidateStream: MediaStream | null): MediaStreamTrack | null {
+  if (!candidateStream) return null;
+  const tracks = candidateStream.getVideoTracks();
+  const [first, ...rest] = tracks;
+  rest.forEach((t) => t.stop());
+  candidateStream.getAudioTracks().forEach((t) => t.stop());
+  return first ?? null;
+}
+
+async function acquireSwitchedVideoTrack(
+  nextMode: CameraFacingMode,
+  currentFacing: CameraFacingMode,
+  oldDeviceId?: string
+): Promise<MediaStreamTrack | null> {
+  const exactStream =
+    (await tryGetVideoStream(buildVideoConstraints({ exact: nextMode }))) ??
+    (await tryGetVideoStream({ facingMode: { exact: nextMode } }));
+  const exactTrack = takeFirstVideoTrack(exactStream);
+  if (exactTrack) {
+    return exactTrack;
+  }
+
+  const altDeviceId = await findAlternativeCameraDeviceId(nextMode, oldDeviceId);
+  if (altDeviceId) {
+    const byIdStream =
+      (await tryGetVideoStream({
+        deviceId: { exact: altDeviceId },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 },
+      })) ?? (await tryGetVideoStream({ deviceId: { exact: altDeviceId } }));
+    const byIdTrack = takeFirstVideoTrack(byIdStream);
+    if (byIdTrack) {
+      return byIdTrack;
+    }
+  }
+
+  const idealStream = await tryGetVideoStream(buildVideoConstraints(nextMode));
+  const idealTrack = takeFirstVideoTrack(idealStream);
+  if (idealTrack) {
+    if (isSameCameraTrack(idealTrack, currentFacing, oldDeviceId)) {
+      idealTrack.stop();
+      return null;
+    }
+    return idealTrack;
+  }
+
+  return null;
+}
+
 export async function replaceCameraTrack(
   stream: MediaStream,
   pc: RTCPeerConnection,
   currentFacing: CameraFacingMode
-): Promise<{ stream: MediaStream; facingMode: CameraFacingMode }> {
+): Promise<{ stream: MediaStream; facingMode: CameraFacingMode; switched: boolean }> {
   const nextMode: CameraFacingMode = currentFacing === 'user' ? 'environment' : 'user';
-  let newVideoStream: MediaStream;
-  try {
-    newVideoStream = await navigator.mediaDevices.getUserMedia({
-      video: buildVideoConstraints({ exact: nextMode }),
-    });
-  } catch {
-    newVideoStream = await navigator.mediaDevices.getUserMedia({
-      video: buildVideoConstraints(nextMode),
-    });
-  }
+  const oldTracks = stream.getVideoTracks();
+  const oldTrack = oldTracks[0];
+  const oldDeviceId =
+    oldTrack && typeof oldTrack.getSettings === 'function'
+      ? oldTrack.getSettings().deviceId
+      : undefined;
+  const sender = findVideoSender(pc);
 
-  const newTrack = newVideoStream.getVideoTracks()[0];
-  if (!newTrack) {
-    newVideoStream.getTracks().forEach((t) => t.stop());
-    return { stream, facingMode: currentFacing };
-  }
-
-  const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-  if (sender) {
-    await sender.replaceTrack(newTrack);
-  }
-
-  stream.getVideoTracks().forEach((track) => {
+  oldTracks.forEach((track) => {
     track.stop();
     stream.removeTrack(track);
   });
+
+  const newTrack = await acquireSwitchedVideoTrack(nextMode, currentFacing, oldDeviceId);
+  if (!newTrack) {
+    const restoreConstraints: MediaTrackConstraints = oldDeviceId
+      ? { deviceId: { exact: oldDeviceId } }
+      : buildVideoConstraints(currentFacing);
+    const restoredTrack = takeFirstVideoTrack(await tryGetVideoStream(restoreConstraints));
+    if (restoredTrack) {
+      if (sender) {
+        await sender.replaceTrack(restoredTrack);
+      }
+      stream.addTrack(restoredTrack);
+      return {
+        stream: new MediaStream(stream.getTracks()),
+        facingMode: currentFacing,
+        switched: false,
+      };
+    }
+    throw new Error('Failed to switch camera');
+  }
+
+  if (sender) {
+    await sender.replaceTrack(newTrack);
+  }
   stream.addTrack(newTrack);
+
+  const reportedFacing =
+    typeof newTrack.getSettings === 'function' ? newTrack.getSettings().facingMode : undefined;
+  const resolvedFacing: CameraFacingMode =
+    reportedFacing === 'user' || reportedFacing === 'environment' ? reportedFacing : nextMode;
 
   return {
     stream: new MediaStream(stream.getTracks()),
-    facingMode: nextMode,
+    facingMode: resolvedFacing,
+    switched: true,
   };
 }
 
