@@ -53,7 +53,7 @@ const imageFailed = shallowRef(false);
 
   <template v-else-if="isAudioMessage(message)">
     <div class="voice-message">
-      <VoicePlayer :src="message.file_url!" />
+      <VoicePlayer :src="message.file_url!" :initial-duration="message.voice_duration" />
     </div>
   </template>
 

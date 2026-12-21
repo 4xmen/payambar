@@ -87,8 +87,10 @@ const {
   replyingTo,
   messageText,
   recordingVoice,
+  recordingPaused,
   recordingElapsedSec,
   recordingLevels,
+  voicePreview,
   uploadingFile,
   sendingVoice,
   messageContextMenu,
@@ -152,7 +154,17 @@ async function onSelectConversation(conv: Conversation) {
       messageText.value = '';
     }
   }
-  if (msgs.recordingVoice.value && Number(prevUserId) !== Number(targetUserId)) {
+  if ((msgs.recordingVoice.value || msgs.voicePreview.value) && Number(prevUserId) !== Number(targetUserId)) {
+    if (msgs.recordingElapsedSec.value >= 2 || msgs.voicePreview.value) {
+      const ok = await confirmModal({
+        title: 'لغو پیام صوتی',
+        message: 'با خروج از این گفتگو، پیام صوتی ضبط‌شده حذف می‌شود. ادامه می‌دهید؟',
+        confirmText: 'حذف و ادامه',
+        cancelText: 'ماندن در گفتگو',
+        variant: 'danger',
+      });
+      if (!ok) return;
+    }
     msgs.cleanupVoiceRecorder();
   }
   msgs.clearReplyTarget();
@@ -266,7 +278,7 @@ function onTyping() {
   });
 }
 
-async function onSelectFile(file: File) {
+async function onSelectFile(file: File, voiceDurationSec?: number) {
   if (!currentConversationId.value || !token.value || !userId.value) return;
   const receiverId = Number(currentConversationId.value);
   firstUnreadMessageId.value = null;
@@ -278,6 +290,10 @@ async function onSelectFile(file: File) {
     file,
     isWsOpen: wsConnected.value,
     replyToId,
+    voiceDurationSec,
+    onOptimisticAdded: () => {
+      nextTick(() => chatPanelRef.value?.scrollToBottom());
+    },
   });
   if (replyToId && (msg || wsConnected.value)) {
     msgs.clearReplyTarget();
@@ -289,17 +305,26 @@ async function onSelectFile(file: File) {
   convs.loadConversationsList(token.value, messages);
 }
 
-async function onToggleVoice() {
+async function onToggleVoice(options?: { silentShort?: boolean }) {
   if (!currentConversationId.value || uploadingFile.value || sendingVoice.value) {
     return;
   }
   if (recordingVoice.value) {
-    msgs.stopVoiceRecordingAndSend(async (file) => {
-      await onSelectFile(file);
-    });
+    msgs.stopVoiceRecordingAndSend(async (file, durationSec) => {
+      await onSelectFile(file, durationSec);
+    }, options);
     return;
   }
   await msgs.startVoiceRecording();
+}
+
+async function onSendVoicePreview() {
+  if (!currentConversationId.value || uploadingFile.value || sendingVoice.value) {
+    return;
+  }
+  await msgs.sendVoicePreview(async (file, durationSec) => {
+    await onSelectFile(file, durationSec);
+  });
 }
 
 // Auto-stop and send at the maximum voice length.
@@ -996,8 +1021,11 @@ onBeforeUnmount(() => {
           :replying-to="replyingTo"
           v-model:message-text="messageText"
           :recording-voice="recordingVoice"
+          :recording-paused="recordingPaused"
           :recording-elapsed-sec="recordingElapsedSec"
           :recording-levels="recordingLevels"
+          :voice-preview="voicePreview"
+          :max-voice-sec="MAX_VOICE_SEC"
           :uploading-file="uploadingFile"
           :sending-voice="sendingVoice"
           :is-typing="Boolean(currentConversationId && typingUsers[currentConversationId])"
@@ -1018,6 +1046,10 @@ onBeforeUnmount(() => {
           @typing="onTyping"
           @select-file="onSelectFile"
           @toggle-voice="onToggleVoice"
+          @toggle-voice-pause="msgs.toggleVoicePause"
+          @preview-voice="msgs.stopVoiceRecordingToPreview"
+          @send-voice-preview="onSendVoicePreview"
+          @discard-voice-preview="msgs.clearVoicePreview"
           @cancel-voice="msgs.cleanupVoiceRecorder"
           @messages-scroll="onMessagesScroll"
           @pull-start="onPullStart"

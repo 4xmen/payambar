@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { Message } from '../../types';
+import type { Message, VoicePreview } from '../../types';
+import VoicePlayer from './VoicePlayer.vue';
 import { formatRecordingDuration, getReplyPreviewText } from '../../services/funcs';
 
 const messageText = defineModel<string>('messageText', { default: '' });
@@ -8,8 +9,11 @@ const messageText = defineModel<string>('messageText', { default: '' });
 const props = defineProps<{
   show: boolean;
   recordingVoice: boolean;
+  recordingPaused?: boolean;
   recordingElapsedSec: number;
   recordingLevels?: number[];
+  voicePreview?: VoicePreview | null;
+  maxVoiceSec?: number;
   uploadingFile: boolean;
   sendingVoice: boolean;
   replyingTo?: Message | null;
@@ -18,20 +22,101 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'send'): void;
   (e: 'select-file', file: File): void;
-  (e: 'toggle-voice'): void;
+  (e: 'toggle-voice', options?: { silentShort?: boolean }): void;
+  (e: 'toggle-voice-pause'): void;
+  (e: 'preview-voice'): void;
+  (e: 'send-voice-preview'): void;
+  (e: 'discard-voice-preview'): void;
   (e: 'cancel-voice'): void;
   (e: 'cancel-reply'): void;
   (e: 'typing'): void;
 }>();
 
 const replyPreviewText = computed(() => getReplyPreviewText(props.replyingTo));
+const hasText = computed(() => Boolean(messageText.value?.trim()));
+const maxLimitSec = computed(() => props.maxVoiceSec || 300);
+const isNearMaxDuration = computed(
+  () => props.recordingVoice && maxLimitSec.value - props.recordingElapsedSec <= 30
+);
+const showMaxLimit = computed(
+  () => props.recordingVoice && maxLimitSec.value - props.recordingElapsedSec <= 60
+);
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const isDraggingOver = ref<boolean>(false);
+const holdCancelArmed = ref<boolean>(false);
 let lastTypingSentAt = 0;
+let holdTimer: ReturnType<typeof setTimeout> | null = null;
+let holdActive = false;
+let suppressNextMicClick = false;
+let holdStartX = 0;
+let holdStartY = 0;
 
-// The textarea is not rendered while recording, so listen globally.
+function clearHoldTimer() {
+  if (holdTimer) {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+  }
+}
+
+function onMicPointerDown(event: PointerEvent) {
+  if (props.uploadingFile || props.sendingVoice || props.recordingVoice) return;
+  if (event.button !== 0 && event.pointerType === 'mouse') return;
+  clearHoldTimer();
+  holdActive = false;
+  holdCancelArmed.value = false;
+  holdStartX = event.clientX;
+  holdStartY = event.clientY;
+  const target = event.currentTarget as HTMLElement | null;
+  target?.setPointerCapture?.(event.pointerId);
+  holdTimer = setTimeout(() => {
+    holdTimer = null;
+    if (!props.recordingVoice) {
+      holdActive = true;
+      emit('toggle-voice');
+    }
+  }, 240);
+}
+
+function onMicPointerMove(event: PointerEvent) {
+  if (!holdActive) return;
+  const movedX = Math.abs(event.clientX - holdStartX);
+  const movedY = holdStartY - event.clientY;
+  holdCancelArmed.value = movedX > 64 || movedY > 64;
+}
+
+function onMicPointerUp(event: PointerEvent) {
+  clearHoldTimer();
+  (event.currentTarget as HTMLElement | null)?.releasePointerCapture?.(event.pointerId);
+  if (!holdActive) return;
+  holdActive = false;
+  suppressNextMicClick = true;
+  if (holdCancelArmed.value) {
+    holdCancelArmed.value = false;
+    emit('cancel-voice');
+  } else {
+    emit('toggle-voice', { silentShort: true });
+  }
+}
+
+function onMicPointerCancel() {
+  clearHoldTimer();
+  if (holdActive) {
+    holdActive = false;
+    holdCancelArmed.value = false;
+    emit('cancel-voice');
+  }
+}
+
+function onMicClick() {
+  if (suppressNextMicClick) {
+    suppressNextMicClick = false;
+    return;
+  }
+  emit('toggle-voice');
+}
+
 function onRecordingKey(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault();
@@ -39,6 +124,9 @@ function onRecordingKey(event: KeyboardEvent) {
   } else if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     emit('toggle-voice');
+  } else if (event.code === 'Space') {
+    event.preventDefault();
+    emit('toggle-voice-pause');
   }
 }
 watch(
@@ -48,7 +136,10 @@ watch(
     else window.removeEventListener('keydown', onRecordingKey);
   }
 );
-onBeforeUnmount(() => window.removeEventListener('keydown', onRecordingKey));
+onBeforeUnmount(() => {
+  clearHoldTimer();
+  window.removeEventListener('keydown', onRecordingKey);
+});
 
 function resizeTextarea() {
   const input = textareaRef.value;
@@ -172,7 +263,49 @@ defineExpose({
         </svg>
       </button>
     </div>
-    <div v-if="recordingVoice" class="input-container recording-panel" role="group" aria-label="ضبط پیام صوتی">
+
+    <div
+      v-if="voicePreview"
+      class="input-container voice-preview-panel"
+      role="group"
+      aria-label="پیش‌نمایش پیام صوتی"
+    >
+      <button
+        type="button"
+        class="icon-btn ghost rec-cancel"
+        @click="emit('discard-voice-preview')"
+        aria-label="حذف پیام صوتی"
+        title="حذف پیام صوتی"
+      >
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2m-6 5v6m4-6v6" />
+        </svg>
+      </button>
+      <div class="voice-preview-player">
+        <VoicePlayer :src="voicePreview.url" :initial-duration="voicePreview.durationSec" />
+      </div>
+      <button
+        type="button"
+        class="icon-btn solid send-btn"
+        style="direction: ltr;"
+        @click="emit('send-voice-preview')"
+        aria-label="ارسال پیام صوتی"
+        title="ارسال پیام صوتی"
+      >
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <path d="m12 19-7-7 7-7" />
+          <path d="M19 12H5" />
+        </svg>
+      </button>
+    </div>
+
+    <div
+      v-else-if="recordingVoice"
+      class="input-container recording-panel"
+      :class="{ 'is-paused': recordingPaused, 'is-warning': isNearMaxDuration, 'is-cancel-armed': holdCancelArmed }"
+      role="group"
+      aria-label="ضبط پیام صوتی"
+    >
       <button
         type="button"
         class="icon-btn ghost rec-cancel"
@@ -184,10 +317,15 @@ defineExpose({
           <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2m-6 5v6m4-6v6" />
         </svg>
       </button>
+
       <div class="rec-live" role="timer" aria-live="off">
         <span class="recording-pulse-dot"></span>
-        <span class="rec-time">{{ formatRecordingDuration(recordingElapsedSec) }}</span>
-        <div class="rec-wave" aria-hidden="true">
+        <span class="rec-time">
+          {{ formatRecordingDuration(recordingElapsedSec) }}
+          <small v-if="showMaxLimit" class="rec-limit">/ {{ formatRecordingDuration(maxLimitSec) }}</small>
+        </span>
+        <span v-if="holdCancelArmed" class="rec-cancel-hint">برای لغو رها کنید</span>
+        <div v-else class="rec-wave" aria-hidden="true">
           <span
             v-for="(lvl, i) in (recordingLevels || [])"
             :key="i"
@@ -196,13 +334,43 @@ defineExpose({
           ></span>
         </div>
       </div>
+
+      <button
+        type="button"
+        class="icon-btn ghost rec-pause"
+        @click="emit('toggle-voice-pause')"
+        :aria-label="recordingPaused ? 'ادامه ضبط' : 'توقف موقت ضبط'"
+        :title="recordingPaused ? 'ادامه ضبط (Space)' : 'توقف موقت (Space)'"
+      >
+        <svg v-if="recordingPaused" class="icon-svg" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" />
+          <circle cx="12" cy="12" r="3" fill="currentColor" />
+        </svg>
+        <svg v-else class="icon-svg" viewBox="0 0 24 24">
+          <rect x="6" y="5" width="4" height="14" rx="1" />
+          <rect x="14" y="5" width="4" height="14" rx="1" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn ghost rec-preview"
+        @click="emit('preview-voice')"
+        aria-label="توقف و گوش دادن قبل از ارسال"
+        title="پیش‌نمایش قبل از ارسال"
+      >
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+        </svg>
+      </button>
+
       <button
         type="button"
         class="icon-btn solid send-btn"
         style="direction: ltr;"
         @click="emit('toggle-voice')"
         aria-label="توقف و ارسال پیام صوتی"
-        title="ارسال پیام صوتی"
+        title="ارسال پیام صوتی (Enter)"
       >
         <svg class="icon-svg" viewBox="0 0 24 24">
           <path d="m12 19-7-7 7-7" />
@@ -231,21 +399,6 @@ defineExpose({
         </svg>
       </button>
 
-      <button
-        type="button"
-        class="icon-btn ghost"
-        :class="{ recording: recordingVoice }"
-        @click="emit('toggle-voice')"
-        :disabled="uploadingFile || sendingVoice"
-        :aria-label="recordingVoice ? 'توقف ضبط' : 'ضبط صدا'"
-        :title="recordingVoice ? 'توقف ضبط و ارسال' : 'ضبط پیام صوتی'"
-      >
-        <svg class="icon-svg" viewBox="0 0 24 24">
-          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-          <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
-        </svg>
-      </button>
-
       <textarea
         ref="textareaRef"
         rows="1"
@@ -260,10 +413,10 @@ defineExpose({
       ></textarea>
 
       <button
+        v-if="hasText"
         type="button"
         style="direction: ltr;"
         class="icon-btn solid send-btn"
-        :disabled="!messageText?.trim()"
         @click="emit('send')"
         aria-label="ارسال"
       >
@@ -272,9 +425,27 @@ defineExpose({
           <path d="M19 12H5" />
         </svg>
       </button>
+
+      <button
+        v-else
+        type="button"
+        class="icon-btn ghost mic-btn"
+        @pointerdown="onMicPointerDown"
+        @pointermove="onMicPointerMove"
+        @pointerup="onMicPointerUp"
+        @pointercancel="onMicPointerCancel"
+        @click="onMicClick"
+        :disabled="uploadingFile || sendingVoice"
+        aria-label="ضبط پیام صوتی"
+        title="ضبط پیام صوتی (ضربه یا نگه دارید)"
+      >
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+        </svg>
+      </button>
     </div>
 
-    <div v-if="sendingVoice" class="upload-progress" role="status">در حال ارسال پیام صوتی...</div>
-    <div v-if="uploadingFile" class="upload-progress" role="status">در حال بارگذاری فایل...</div>
+    <div v-if="uploadingFile && !sendingVoice" class="upload-progress" role="status">در حال بارگذاری فایل...</div>
   </div>
 </template>

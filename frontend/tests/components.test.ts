@@ -18,6 +18,7 @@ import AboutTab from '@/components/profile/tabs/AboutTab.vue';
 import AppearanceTab from '@/components/profile/tabs/AppearanceTab.vue';
 import NewChatModal from '@/components/chat/NewChatModal.vue';
 import MessageInputArea from '@/components/chat/MessageInputArea.vue';
+import VoicePlayer from '@/components/chat/VoicePlayer.vue';
 import MessageContextMenu from '@/components/chat/MessageContextMenu.vue';
 import ChatListPanel from '@/components/chat/ChatListPanel.vue';
 import MessagesContainer from '@/components/chat/MessagesContainer.vue';
@@ -586,6 +587,87 @@ describe('Component Unit Tests', () => {
       expect(cancelBtn.exists()).toBe(true);
       await cancelBtn.trigger('click');
       expect(wrapper.emitted('cancel-voice')).toBeTruthy();
+    });
+
+    it('switches primary action between mic and send based on messageText', async () => {
+      const wrapper = mount(MessageInputArea, {
+        props: {
+          show: true,
+          recordingVoice: false,
+          recordingElapsedSec: 0,
+          uploadingFile: false,
+          sendingVoice: false,
+          messageText: '',
+        },
+      });
+
+      expect(wrapper.find('.mic-btn').exists()).toBe(true);
+      expect(wrapper.find('.send-btn').exists()).toBe(false);
+
+      await wrapper.setProps({ messageText: 'سلام' });
+      expect(wrapper.find('.mic-btn').exists()).toBe(false);
+      expect(wrapper.find('.send-btn').exists()).toBe(true);
+    });
+
+    it('emits pause and preview actions while recording and renders warning near limit', async () => {
+      const wrapper = mount(MessageInputArea, {
+        props: {
+          show: true,
+          recordingVoice: true,
+          recordingPaused: false,
+          recordingElapsedSec: 280,
+          maxVoiceSec: 300,
+          uploadingFile: false,
+          sendingVoice: false,
+          messageText: '',
+        },
+      });
+
+      expect(wrapper.find('.recording-panel').classes()).toContain('is-warning');
+      expect(wrapper.find('.rec-limit').text()).toContain('05:00');
+
+      await wrapper.find('.rec-pause').trigger('click');
+      expect(wrapper.emitted('toggle-voice-pause')).toBeTruthy();
+
+      await wrapper.find('.rec-preview').trigger('click');
+      expect(wrapper.emitted('preview-voice')).toBeTruthy();
+    });
+
+    it('renders voice preview bar and emits send or discard', async () => {
+      const file = new File(['abc'], 'voice-1.webm', { type: 'audio/webm' });
+      const wrapper = mount(MessageInputArea, {
+        props: {
+          show: true,
+          recordingVoice: false,
+          recordingElapsedSec: 0,
+          voicePreview: { url: 'blob:voice-1', file, durationSec: 12 },
+          uploadingFile: false,
+          sendingVoice: false,
+          messageText: '',
+        },
+      });
+
+      expect(wrapper.find('.voice-preview-panel').exists()).toBe(true);
+      expect(wrapper.find('.voice-preview-panel .vp-time').text()).toBe('00:12');
+
+      await wrapper.find('.voice-preview-panel .send-btn').trigger('click');
+      expect(wrapper.emitted('send-voice-preview')).toBeTruthy();
+
+      await wrapper.find('.voice-preview-panel .rec-cancel').trigger('click');
+      expect(wrapper.emitted('discard-voice-preview')).toBeTruthy();
+    });
+  });
+
+  describe('VoicePlayer.vue', () => {
+    it('displays initialDuration before playback starts', () => {
+      const wrapper = mount(VoicePlayer, {
+        props: {
+          src: '/api/files/voice-1.webm',
+          initialDuration: 85,
+        },
+      });
+
+      expect(wrapper.find('.vp-time').text()).toBe('01:25');
     });
   });
 

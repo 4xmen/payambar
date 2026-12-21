@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue';
-import type { MenuAnchor, Message, PullToRefreshState } from '../types';
+import type { MenuAnchor, Message, PullToRefreshState, VoicePreview } from '../types';
 import { API_URL, authHeaders, handleUnauthorized } from '../services/api';
 import { useToast } from './useToast';
 import {
@@ -25,15 +25,18 @@ const hasMoreMessages = reactive<Record<number, boolean>>({});
 const messageText = ref<string>('');
 const uploadingFile = ref<boolean>(false);
 const recordingVoice = ref<boolean>(false);
+const recordingPaused = ref<boolean>(false);
 const recordingElapsedSec = ref<number>(0);
 const sendingVoice = ref<boolean>(false);
 const recordingLevels = ref<number[]>([]);
+const voicePreview = ref<VoicePreview | null>(null);
 export const MAX_VOICE_SEC = 300;
 const MIN_VOICE_SEC = 1;
-const LEVEL_BARS = 40;
+const LEVEL_BARS = 32;
 
 let levelTimer: any = null;
 let audioCtx: AudioContext | null = null;
+let wakeLockSentinel: any = null;
 
 let recordingTimer: any = null;
 let recordingStream: MediaStream | null = null;
@@ -180,6 +183,8 @@ export function useMessages() {
     file,
     isWsOpen,
     replyToId,
+    voiceDurationSec,
+    onOptimisticAdded,
   }: {
     token: string;
     receiverId: number;
@@ -187,8 +192,36 @@ export function useMessages() {
     file: File;
     isWsOpen: boolean;
     replyToId?: number | null;
+    voiceDurationSec?: number;
+    onOptimisticAdded?: () => void;
   }): Promise<Message | null> {
     uploadingFile.value = true;
+    const isAudio = file.type.startsWith('audio/') || file.name.startsWith('voice-');
+    let optimisticClientId = '';
+    let localPreviewUrl = '';
+    if (isAudio && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      optimisticClientId = `voice-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      localPreviewUrl = URL.createObjectURL(file);
+      if (!messages[receiverId]) {
+        messages[receiverId] = [];
+      }
+      messages[receiverId].push({
+        id: null,
+        client_message_id: optimisticClientId,
+        sender_id: myUserId,
+        receiver_id: receiverId,
+        content: `📎 ${file.name}`,
+        file_name: file.name,
+        file_url: localPreviewUrl,
+        file_content_type: file.type || 'audio/webm',
+        voice_duration: voiceDurationSec,
+        status: 'sending',
+        created_at: new Date().toISOString(),
+        ...(replyToId ? { reply_to_id: replyToId } : {}),
+      });
+      onOptimisticAdded?.();
+    }
+
     const formData = new FormData();
     formData.append('file', file);
     formData.append('receiver_id', String(receiverId));
@@ -211,7 +244,31 @@ export function useMessages() {
       const data = await res.json();
       const messageID = Number(data.message_id);
 
-      if (!isWsOpen) {
+      if (optimisticClientId && messages[receiverId]) {
+        const list = messages[receiverId];
+        const optIdx = list.findIndex((m) => m.client_message_id === optimisticClientId);
+        const wsIdx = list.findIndex((m) => Number(m.id) === messageID);
+        if (wsIdx >= 0) {
+          if (voiceDurationSec && !list[wsIdx].voice_duration) {
+            list[wsIdx].voice_duration = voiceDurationSec;
+          }
+          if (optIdx >= 0) {
+            list.splice(optIdx, 1);
+          }
+        } else if (optIdx >= 0) {
+          list[optIdx] = {
+            ...list[optIdx],
+            id: messageID,
+            status: 'sent',
+            file_name: data.file_name,
+            file_url: data.file_url,
+            file_content_type: data.file_content_type || file.type || '',
+            voice_duration: voiceDurationSec,
+          };
+        }
+      }
+
+      if (!isWsOpen && !optimisticClientId) {
         const createdAt = new Date().toISOString();
         const msg = buildOfflineFileMessage({
           messageId: messageID,
@@ -226,14 +283,50 @@ export function useMessages() {
         upsertOfflineFileMessage(messages, receiverId, msg);
         return msg;
       }
-      return null;
+      return optimisticClientId
+        ? messages[receiverId]?.find((m) => Number(m.id) === messageID) || null
+        : null;
     } catch (err) {
+      if (optimisticClientId && messages[receiverId]) {
+        const list = messages[receiverId];
+        const optIdx = list.findIndex((m) => m.client_message_id === optimisticClientId);
+        if (optIdx >= 0) {
+          list.splice(optIdx, 1);
+        }
+      }
       console.error('File upload error:', err);
       useToast().showToast('خطا در بارگذاری فایل', 'error');
       return null;
     } finally {
+      if (localPreviewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(localPreviewUrl);
+      }
       uploadingFile.value = false;
     }
+  }
+
+  function releaseWakeLock() {
+    if (wakeLockSentinel) {
+      wakeLockSentinel.release?.().catch(() => {});
+      wakeLockSentinel = null;
+    }
+  }
+
+  async function requestWakeLock() {
+    try {
+      const wl = (navigator as any)?.wakeLock;
+      if (wl && typeof wl.request === 'function') {
+        wakeLockSentinel = await wl.request('screen');
+      }
+    } catch {
+    }
+  }
+
+  function clearVoicePreview() {
+    if (voicePreview.value?.url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(voicePreview.value.url);
+    }
+    voicePreview.value = null;
   }
 
   function stopLevelMeter() {
@@ -259,6 +352,7 @@ export function useMessages() {
       const data = new Uint8Array(analyser.fftSize);
       recordingLevels.value = new Array(LEVEL_BARS).fill(0.05);
       levelTimer = setInterval(() => {
+        if (recordingPaused.value) return;
         analyser.getByteTimeDomainData(data);
         let peak = 0;
         for (let i = 0; i < data.length; i++) {
@@ -268,12 +362,12 @@ export function useMessages() {
         recordingLevels.value = [...recordingLevels.value.slice(1), level];
       }, 70);
     } catch {
-      // Level meter is cosmetic; recording works without it.
     }
   }
 
-  function cleanupVoiceRecorder() {
+  function cleanupVoiceRecorder(options?: { keepPreview?: boolean }) {
     stopLevelMeter();
+    releaseWakeLock();
     if (recordingTimer) {
       clearInterval(recordingTimer);
       recordingTimer = null;
@@ -289,10 +383,26 @@ export function useMessages() {
     }
     recordedChunks = [];
     recordingVoice.value = false;
+    recordingPaused.value = false;
     recordingElapsedSec.value = 0;
+    if (!options?.keepPreview) {
+      clearVoicePreview();
+    }
+  }
+
+  function buildRecordedAudioFile(chunks: Blob[], mimeType: string): { blob: Blob; file: File } {
+    const blob = new Blob(chunks, { type: mimeType });
+    const extension = mimeType.includes('ogg')
+      ? 'ogg'
+      : mimeType.includes('mp4') || mimeType.includes('m4a')
+        ? 'm4a'
+        : 'webm';
+    const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: mimeType });
+    return { blob, file };
   }
 
   async function startVoiceRecording(): Promise<boolean> {
+    clearVoicePreview();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const preferredType =
@@ -310,6 +420,7 @@ export function useMessages() {
       recordingStream = stream;
       mediaRecorder = recorder;
       recordingVoice.value = true;
+      recordingPaused.value = false;
       recordingElapsedSec.value = 0;
 
       recorder.ondataavailable = (event) => {
@@ -319,9 +430,12 @@ export function useMessages() {
       };
 
       startLevelMeter(stream);
+      requestWakeLock();
       recorder.start(250);
       recordingTimer = setInterval(() => {
-        recordingElapsedSec.value += 1;
+        if (!recordingPaused.value) {
+          recordingElapsedSec.value += 1;
+        }
       }, 1000);
       return true;
     } catch (err) {
@@ -336,34 +450,88 @@ export function useMessages() {
     }
   }
 
-  function stopVoiceRecordingAndSend(onAudioFileReady: (file: File) => Promise<void>) {
+  function toggleVoicePause() {
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+    if (mediaRecorder.state === 'recording' && typeof mediaRecorder.pause === 'function') {
+      mediaRecorder.pause();
+      recordingPaused.value = true;
+    } else if (mediaRecorder.state === 'paused' && typeof mediaRecorder.resume === 'function') {
+      mediaRecorder.resume();
+      recordingPaused.value = false;
+    }
+  }
+
+  function stopVoiceRecordingToPreview() {
     if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
     if (recordingElapsedSec.value < MIN_VOICE_SEC) {
       cleanupVoiceRecorder();
       useToast().showToast('پیام صوتی بسیار کوتاه است', 'error');
       return;
     }
+    const durationSec = recordingElapsedSec.value;
     if (recordingTimer) {
       clearInterval(recordingTimer);
       recordingTimer = null;
     }
     recordingVoice.value = false;
+    recordingPaused.value = false;
+
+    mediaRecorder.onstop = () => {
+      const mimeType = mediaRecorder?.mimeType || 'audio/webm';
+      const { blob, file } = buildRecordedAudioFile(recordedChunks, mimeType);
+      cleanupVoiceRecorder({ keepPreview: true });
+      if (blob.size === 0) return;
+      const url = URL.createObjectURL(blob);
+      voicePreview.value = { url, file, durationSec };
+    };
+
+    mediaRecorder.stop();
+  }
+
+  async function sendVoicePreview(
+    onAudioFileReady: (file: File, durationSec: number) => Promise<void>
+  ) {
+    const preview = voicePreview.value;
+    if (!preview) return;
+    const { file, durationSec } = preview;
+    clearVoicePreview();
+    sendingVoice.value = true;
+    try {
+      await onAudioFileReady(file, durationSec);
+    } finally {
+      sendingVoice.value = false;
+    }
+  }
+
+  function stopVoiceRecordingAndSend(
+    onAudioFileReady: (file: File, durationSec: number) => Promise<void>,
+    options?: { silentShort?: boolean }
+  ) {
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+    if (recordingElapsedSec.value < MIN_VOICE_SEC) {
+      cleanupVoiceRecorder();
+      if (!options?.silentShort) {
+        useToast().showToast('پیام صوتی بسیار کوتاه است', 'error');
+      }
+      return;
+    }
+    const durationSec = recordingElapsedSec.value;
+    if (recordingTimer) {
+      clearInterval(recordingTimer);
+      recordingTimer = null;
+    }
+    recordingVoice.value = false;
+    recordingPaused.value = false;
 
     mediaRecorder.onstop = async () => {
       const mimeType = mediaRecorder?.mimeType || 'audio/webm';
-      const blob = new Blob(recordedChunks, { type: mimeType });
+      const { blob, file } = buildRecordedAudioFile(recordedChunks, mimeType);
       cleanupVoiceRecorder();
 
       if (blob.size === 0) return;
       sendingVoice.value = true;
-      const extension = mimeType.includes('ogg')
-        ? 'ogg'
-        : mimeType.includes('mp4') || mimeType.includes('m4a')
-          ? 'm4a'
-          : 'webm';
-      const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: mimeType });
       try {
-        await onAudioFileReady(file);
+        await onAudioFileReady(file, durationSec);
       } finally {
         sendingVoice.value = false;
       }
@@ -541,9 +709,11 @@ export function useMessages() {
     messageText,
     uploadingFile,
     recordingVoice,
+    recordingPaused,
     recordingElapsedSec,
     recordingLevels,
     sendingVoice,
+    voicePreview,
     messageContextMenu,
     pullToRefresh,
     clearAllMessages,
@@ -553,6 +723,10 @@ export function useMessages() {
     sendTextMessageOptimistic,
     uploadFileMessage,
     startVoiceRecording,
+    toggleVoicePause,
+    stopVoiceRecordingToPreview,
+    sendVoicePreview,
+    clearVoicePreview,
     stopVoiceRecordingAndSend,
     cleanupVoiceRecorder,
     deleteMessageById,

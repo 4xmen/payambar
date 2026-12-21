@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import type { Conversation, MenuAnchor, Message, PullToRefreshState } from '../../types';
+import type { Conversation, MenuAnchor, Message, PullToRefreshState, VoicePreview } from '../../types';
 import ChatHeader from './ChatHeader.vue';
 import MessagesContainer from './MessagesContainer.vue';
 import MessageContextMenu from './MessageContextMenu.vue';
@@ -25,8 +25,11 @@ const props = defineProps<{
   };
   pullToRefresh: PullToRefreshState;
   recordingVoice: boolean;
+  recordingPaused?: boolean;
   recordingElapsedSec: number;
   recordingLevels?: number[];
+  voicePreview?: VoicePreview | null;
+  maxVoiceSec?: number;
   uploadingFile: boolean;
   sendingVoice: boolean;
   replyingTo?: Message | null;
@@ -50,7 +53,11 @@ const emit = defineEmits<{
   (e: 'send-message'): void;
   (e: 'typing'): void;
   (e: 'select-file', file: File): void;
-  (e: 'toggle-voice'): void;
+  (e: 'toggle-voice', options?: { silentShort?: boolean }): void;
+  (e: 'toggle-voice-pause'): void;
+  (e: 'preview-voice'): void;
+  (e: 'send-voice-preview'): void;
+  (e: 'discard-voice-preview'): void;
   (e: 'cancel-voice'): void;
   (e: 'messages-scroll', event: Event): void;
   (e: 'pull-start', event: TouchEvent | MouseEvent): void;
@@ -234,15 +241,22 @@ defineExpose({
       :show="Boolean(currentConversationId)"
       v-model:message-text="messageText"
       :recording-voice="recordingVoice"
+      :recording-paused="recordingPaused"
       :recording-elapsed-sec="recordingElapsedSec"
       :recording-levels="recordingLevels"
+      :voice-preview="voicePreview"
+      :max-voice-sec="maxVoiceSec"
       :uploading-file="uploadingFile"
       :sending-voice="sendingVoice"
       :replying-to="replyingTo"
       @send="emit('send-message')"
       @typing="emit('typing')"
       @select-file="emit('select-file', $event)"
-      @toggle-voice="emit('toggle-voice')"
+      @toggle-voice="emit('toggle-voice', $event)"
+      @toggle-voice-pause="emit('toggle-voice-pause')"
+      @preview-voice="emit('preview-voice')"
+      @send-voice-preview="emit('send-voice-preview')"
+      @discard-voice-preview="emit('discard-voice-preview')"
       @cancel-voice="emit('cancel-voice')"
       @cancel-reply="emit('cancel-reply')"
     />

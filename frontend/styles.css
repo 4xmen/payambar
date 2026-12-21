@@ -3477,13 +3477,49 @@ dialog.modal[open] .confirm-modal-card {
     animation: recPanelIn 0.2s var(--ease-out);
 }
 
+.recording-panel.is-paused {
+    border-color: var(--border-strong);
+    background: var(--surface-muted);
+}
+
+.recording-panel.is-paused .recording-pulse-dot {
+    animation: none;
+    opacity: 0.45;
+}
+
+.recording-panel.is-warning .rec-time {
+    color: var(--danger);
+}
+
+.recording-panel.is-cancel-armed {
+    border-color: var(--danger);
+}
+
+.voice-preview-panel {
+    align-items: center;
+    background: var(--surface-muted);
+    border-color: var(--border-strong);
+    animation: recPanelIn 0.2s var(--ease-out);
+}
+
+.voice-preview-player {
+    flex: 1;
+    min-width: 0;
+}
+
 @keyframes recPanelIn {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: none; }
 }
 
-.recording-panel .rec-cancel {
+.recording-panel .rec-cancel,
+.voice-preview-panel .rec-cancel {
     color: var(--danger);
+}
+
+.recording-panel .rec-pause,
+.recording-panel .rec-preview {
+    color: var(--ink-secondary);
 }
 
 .rec-live {
@@ -3495,11 +3531,31 @@ dialog.modal[open] .confirm-modal-card {
     color: var(--danger-text);
 }
 
+.recording-panel.is-paused .rec-live {
+    color: var(--ink);
+}
+
 .rec-time {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     font-size: var(--font-sm);
     min-width: 2.8rem;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.2rem;
+}
+
+.rec-limit {
+    font-size: var(--font-xs);
+    opacity: 0.7;
+    font-weight: 500;
+}
+
+.rec-cancel-hint {
+    flex: 1;
+    font-size: var(--font-xs);
+    font-weight: 600;
+    color: var(--danger);
 }
 
 .rec-wave {
@@ -3522,6 +3578,11 @@ dialog.modal[open] .confirm-modal-card {
     background: var(--danger);
     opacity: 0.75;
     transition: height 0.07s linear;
+}
+
+.recording-panel.is-paused .rec-bar {
+    background: var(--muted);
+    opacity: 0.5;
 }
 
 /* Voice message player */
@@ -3567,6 +3628,7 @@ dialog.modal[open] .confirm-modal-card {
     border-radius: 2px;
     background: var(--border-strong);
     cursor: pointer;
+    touch-action: none;
     margin: 0.75rem 0;
 }
 
@@ -3607,16 +3669,31 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 .vp-rate {
+    position: relative;
     flex: none;
     border: 1px solid currentColor;
     background: transparent;
     color: inherit;
     border-radius: var(--radius-full);
-    padding: 0.1rem 0.45rem;
+    min-height: 26px;
+    min-width: 34px;
+    padding: 0.15rem 0.45rem;
     font-size: 0.6875rem;
     font-weight: 700;
     cursor: pointer;
-    opacity: 0.8;
+    opacity: 0.85;
+}
+
+.vp-rate::before {
+    content: '';
+    position: absolute;
+    inset: -8px -4px;
+}
+
+.mic-btn {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
 }
 
 .voice-player.failed .vp-time {

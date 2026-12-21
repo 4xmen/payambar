@@ -55,6 +55,7 @@ export interface Message {
   file_name?: string;
   file_url?: string;
   file_content_type?: string;
+  voice_duration?: number;
   encrypted?: boolean;
   e2ee_v?: number;
   alg?: string;
@@ -157,6 +158,12 @@ export interface ContextMenuState {
   y: number;
   message?: Message | null;
   conversation?: Conversation | null;
+}
+
+export interface VoicePreview {
+  url: string;
+  file: File;
+  durationSec: number;
 }
 
 export interface PullToRefreshState {

@@ -142,6 +142,53 @@ describe('Composables', () => {
       expect(refreshed).toBe(true);
       expect(msgs.pullToRefresh.pulling).toBe(false);
     });
+
+    it('adds optimistic voice message during upload and reconciles with server response', async () => {
+      const msgs = useMessages();
+      msgs.clearAllMessages();
+
+      const createObjUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-voice');
+      const revokeObjUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      let optimisticSeen = false;
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        const list = msgs.getMessagesForUser(2);
+        optimisticSeen = list.length === 1 && list[0].status === 'sending' && list[0].file_url === 'blob:local-voice';
+        return new Response(
+          JSON.stringify({
+            message_id: 777,
+            file_name: 'voice-1.webm',
+            file_url: '/api/files/voice-1.webm',
+            file_content_type: 'audio/webm',
+          }),
+          { status: 200 }
+        );
+      });
+
+      try {
+        const file = new File(['audio'], 'voice-1.webm', { type: 'audio/webm' });
+        const result = await msgs.uploadFileMessage({
+          token: 'tok',
+          receiverId: 2,
+          myUserId: 1,
+          file,
+          isWsOpen: true,
+          voiceDurationSec: 9,
+        });
+
+        expect(optimisticSeen).toBe(true);
+        expect(result?.id).toBe(777);
+        expect(result?.status).toBe('sent');
+        expect(result?.file_url).toBe('/api/files/voice-1.webm');
+        expect(result?.voice_duration).toBe(9);
+        expect(revokeObjUrl).toHaveBeenCalledWith('blob:local-voice');
+      } finally {
+        fetchSpy.mockRestore();
+        createObjUrl.mockRestore();
+        revokeObjUrl.mockRestore();
+        msgs.clearAllMessages();
+      }
+    });
   });
 
   describe('useE2EE', () => {

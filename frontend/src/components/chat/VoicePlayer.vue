@@ -1,19 +1,43 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { formatRecordingDuration } from '../../services/funcs';
 
-const props = defineProps<{ src: string }>();
+const props = defineProps<{
+  src: string;
+  initialDuration?: number;
+}>();
 
+const rootRef = ref<HTMLElement | null>(null);
 const audio = ref<HTMLAudioElement | null>(null);
 const playing = ref(false);
 const current = ref(0);
-const duration = ref(0);
+const duration = ref(props.initialDuration || 0);
 const rate = ref(1);
 const loading = ref(false);
 const failed = ref(false);
+let observer: IntersectionObserver | null = null;
+let draggingTrack = false;
 
 const RATES = [1, 1.5, 2];
 const progress = computed(() => (duration.value > 0 ? Math.min(100, (current.value / duration.value) * 100) : 0));
+
+watch(
+  () => props.initialDuration,
+  (val) => {
+    if (val && val > 0 && !duration.value) {
+      duration.value = val;
+    }
+  }
+);
+
+watch(
+  () => props.src,
+  (newSrc) => {
+    if (audio.value && newSrc && audio.value.paused && audio.value.src !== newSrc) {
+      audio.value.src = newSrc;
+    }
+  }
+);
 
 function ensureAudio(): HTMLAudioElement {
   if (audio.value) return audio.value;
@@ -21,18 +45,17 @@ function ensureAudio(): HTMLAudioElement {
   a.preload = 'metadata';
   a.src = props.src;
   a.addEventListener('loadedmetadata', () => {
-    // MediaRecorder webm files report Infinity until the end is seeked to.
     if (a.duration === Infinity) {
       a.currentTime = 1e101;
       a.addEventListener(
         'timeupdate',
         () => {
-          duration.value = a.duration;
+          if (Number.isFinite(a.duration)) duration.value = a.duration;
           a.currentTime = 0;
         },
         { once: true }
       );
-    } else {
+    } else if (Number.isFinite(a.duration)) {
       duration.value = a.duration;
     }
   });
@@ -55,7 +78,6 @@ async function toggle() {
   const a = ensureAudio();
   failed.value = false;
   if (a.paused) {
-    // Only one voice message plays at a time.
     document.querySelectorAll('audio').forEach((el) => el.pause());
     window.dispatchEvent(new CustomEvent('voice-play', { detail: a }));
     a.playbackRate = rate.value;
@@ -82,24 +104,66 @@ function cycleRate() {
   if (audio.value) audio.value.playbackRate = rate.value;
 }
 
-function seek(e: MouseEvent | KeyboardEvent) {
+function seekToClientX(trackEl: HTMLElement, clientX: number) {
   const a = ensureAudio();
   if (!duration.value) return;
-  if (e instanceof KeyboardEvent) {
-    const step = e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0;
-    if (!step) return;
-    e.preventDefault();
-    a.currentTime = Math.max(0, Math.min(duration.value, a.currentTime + step));
-    current.value = a.currentTime;
-    return;
-  }
-  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const rect = trackEl.getBoundingClientRect();
+  if (!rect.width) return;
+  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   a.currentTime = ratio * duration.value;
   current.value = a.currentTime;
 }
 
+function onTrackPointerDown(e: PointerEvent) {
+  const el = e.currentTarget as HTMLElement | null;
+  if (!el) return;
+  draggingTrack = true;
+  el.setPointerCapture?.(e.pointerId);
+  seekToClientX(el, e.clientX);
+}
+
+function onTrackPointerMove(e: PointerEvent) {
+  if (!draggingTrack) return;
+  const el = e.currentTarget as HTMLElement | null;
+  if (el) seekToClientX(el, e.clientX);
+}
+
+function onTrackPointerUp(e: PointerEvent) {
+  if (!draggingTrack) return;
+  draggingTrack = false;
+  (e.currentTarget as HTMLElement | null)?.releasePointerCapture?.(e.pointerId);
+}
+
+function onTrackKeydown(e: KeyboardEvent) {
+  const a = ensureAudio();
+  if (!duration.value) return;
+  const step = e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0;
+  if (!step) return;
+  e.preventDefault();
+  a.currentTime = Math.max(0, Math.min(duration.value, a.currentTime + step));
+  current.value = a.currentTime;
+}
+
+onMounted(() => {
+  if (props.initialDuration && props.initialDuration > 0) return;
+  if (typeof IntersectionObserver !== 'undefined' && rootRef.value) {
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          ensureAudio();
+          observer?.disconnect();
+          observer = null;
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(rootRef.value);
+  }
+});
+
 onBeforeUnmount(() => {
+  observer?.disconnect();
+  observer = null;
   window.removeEventListener('voice-play', onOtherPlay);
   audio.value?.pause();
   audio.value = null;
@@ -107,7 +171,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="voice-player" dir="ltr" :class="{ failed }">
+  <div ref="rootRef" class="voice-player" dir="ltr" :class="{ failed }">
     <button
       type="button"
       class="vp-play"
@@ -132,8 +196,11 @@ onBeforeUnmount(() => {
       :aria-valuemin="0"
       :aria-valuemax="Math.round(duration)"
       :aria-valuenow="Math.round(current)"
-      @click="seek"
-      @keydown="seek"
+      @pointerdown="onTrackPointerDown"
+      @pointermove="onTrackPointerMove"
+      @pointerup="onTrackPointerUp"
+      @pointercancel="onTrackPointerUp"
+      @keydown="onTrackKeydown"
     >
       <div class="vp-fill" :style="{ width: progress + '%' }"></div>
       <div class="vp-thumb" :style="{ left: progress + '%' }"></div>
