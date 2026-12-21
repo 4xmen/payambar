@@ -139,6 +139,8 @@ export function buildMessageRecord(data: any, content: string): Message {
     iv: data.iv,
     ciphertext: data.ciphertext,
     aad: data.aad,
+    eph_pub: data.eph_pub,
+    envelopes: Array.isArray(data.envelopes) ? data.envelopes : undefined,
   };
   if (data.reply_to_id) {
     msg.reply_to_id = Number(data.reply_to_id);

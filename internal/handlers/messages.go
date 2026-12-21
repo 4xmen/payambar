@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -147,22 +148,58 @@ func NewMessageHandler(db *sql.DB, onlineChecker OnlineChecker, uploadDir string
 	}
 }
 
-// ConversationPreview represents a conversation in the list view
-
-type DeviceKeyPayload struct {
-	DeviceID        string  `json:"device_id"`
-	Algorithm       string  `json:"algorithm"`
-	PublicKey       string  `json:"public_key"`
-	KeyID           string  `json:"key_id"`
-	EncPrivateKey   *string `json:"enc_private_key,omitempty"`
-	EncPrivateKeyIV *string `json:"enc_private_key_iv,omitempty"`
-	KDFSalt         *string `json:"kdf_salt,omitempty"`
-	KDFIterations   *int    `json:"kdf_iterations,omitempty"`
-	KDFAlg          *string `json:"kdf_alg,omitempty"`
-	KeyWrapVersion  *int    `json:"key_wrap_version,omitempty"`
+type e2eeScanFields struct {
+	clientMsgID    sql.NullString
+	encrypted      sql.NullInt64
+	e2eeVersion    sql.NullInt64
+	algorithm      sql.NullString
+	senderDeviceID sql.NullString
+	keyID          sql.NullString
+	iv             sql.NullString
+	ciphertext     sql.NullString
+	aad            sql.NullString
+	ephPub         sql.NullString
+	envs           sql.NullString
 }
 
-type DeviceKeyResponse = DeviceKeyPayload
+func (f *e2eeScanFields) applyToMessage(msg *models.Message) {
+	if f.clientMsgID.Valid && f.clientMsgID.String != "" {
+		msg.ClientMessageID = &f.clientMsgID.String
+	}
+	msg.Encrypted = f.encrypted.Valid && f.encrypted.Int64 != 0
+	if f.e2eeVersion.Valid {
+		v := int(f.e2eeVersion.Int64)
+		msg.E2EEVersion = &v
+	}
+	if f.algorithm.Valid {
+		msg.Algorithm = &f.algorithm.String
+	}
+	if f.senderDeviceID.Valid {
+		msg.SenderDeviceID = &f.senderDeviceID.String
+	}
+	if f.keyID.Valid {
+		msg.KeyID = &f.keyID.String
+	}
+	if f.iv.Valid {
+		msg.IV = &f.iv.String
+	}
+	if f.ciphertext.Valid {
+		msg.Ciphertext = &f.ciphertext.String
+	}
+	if f.aad.Valid {
+		msg.AAD = &f.aad.String
+	}
+	if f.ephPub.Valid && f.ephPub.String != "" {
+		msg.EphemeralPublicKey = &f.ephPub.String
+	}
+	if f.envs.Valid && f.envs.String != "" {
+		var parsed []models.E2EEEnvelope
+		if err := json.Unmarshal([]byte(f.envs.String), &parsed); err == nil {
+			msg.Envelopes = parsed
+		}
+	}
+}
+
 type ConversationPreview struct {
 	ID                 int             `json:"id"`
 	UserID             int             `json:"user_id"`
@@ -244,7 +281,7 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 
 	// Get messages between the two users with file attachments in single query (fixes N+1)
 	rows, err := h.db.QueryContext(ctx, `
-		SELECT m.id, m.sender_id, m.receiver_id, m.content, m.encrypted, m.e2ee_v, m.alg, m.sender_device_id, m.key_id, m.iv, m.ciphertext, m.aad,
+		SELECT m.id, m.client_message_id, m.sender_id, m.receiver_id, m.content, m.encrypted, m.e2ee_v, m.alg, m.sender_device_id, m.key_id, m.iv, m.ciphertext, m.aad, m.eph_pub, m.e2ee_envelopes,
 		       m.status, m.created_at, m.delivered_at, m.read_at, m.reply_to_id, f.file_name, f.file_path, f.content_type
 		FROM messages m
 		LEFT JOIN files f ON f.message_id = m.id
@@ -264,39 +301,15 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 	for rows.Next() {
 		msg := &models.Message{}
 		var (
-			fileName, filePath, fileType                          sql.NullString
-			e2eeVersion                                           sql.NullInt64
-			encrypted                                             sql.NullInt64
-			replyToID                                             sql.NullInt64
-			algorithm, senderDeviceID, keyID, iv, ciphertext, aad sql.NullString
+			fileName, filePath, fileType sql.NullString
+			replyToID                    sql.NullInt64
+			e2eeFields                   e2eeScanFields
 		)
-		if err := rows.Scan(&msg.ID, &msg.SenderID, &msg.ReceiverID, &msg.Content, &encrypted, &e2eeVersion, &algorithm, &senderDeviceID, &keyID, &iv, &ciphertext, &aad, &msg.Status, &msg.CreatedAt, &msg.DeliveredAt, &msg.ReadAt, &replyToID, &fileName, &filePath, &fileType); err != nil {
+		if err := rows.Scan(&msg.ID, &e2eeFields.clientMsgID, &msg.SenderID, &msg.ReceiverID, &msg.Content, &e2eeFields.encrypted, &e2eeFields.e2eeVersion, &e2eeFields.algorithm, &e2eeFields.senderDeviceID, &e2eeFields.keyID, &e2eeFields.iv, &e2eeFields.ciphertext, &e2eeFields.aad, &e2eeFields.ephPub, &e2eeFields.envs, &msg.Status, &msg.CreatedAt, &msg.DeliveredAt, &msg.ReadAt, &replyToID, &fileName, &filePath, &fileType); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to scan message")})
 			return
 		}
-		msg.Encrypted = encrypted.Valid && encrypted.Int64 != 0
-		if e2eeVersion.Valid {
-			v := int(e2eeVersion.Int64)
-			msg.E2EEVersion = &v
-		}
-		if algorithm.Valid {
-			msg.Algorithm = &algorithm.String
-		}
-		if senderDeviceID.Valid {
-			msg.SenderDeviceID = &senderDeviceID.String
-		}
-		if keyID.Valid {
-			msg.KeyID = &keyID.String
-		}
-		if iv.Valid {
-			msg.IV = &iv.String
-		}
-		if ciphertext.Valid {
-			msg.Ciphertext = &ciphertext.String
-		}
-		if aad.Valid {
-			msg.AAD = &aad.String
-		}
+		e2eeFields.applyToMessage(msg)
 		if replyToID.Valid && replyToID.Int64 > 0 {
 			v := int(replyToID.Int64)
 			msg.ReplyToID = &v
@@ -478,7 +491,7 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 	lastMsgMap := make(map[int]*models.Message, len(otherUserIDs))
 	lastMsgQuery := `
 		WITH ranked_messages AS (
-			SELECT m.id, m.sender_id, m.receiver_id, m.content, m.encrypted, m.e2ee_v, m.alg, m.sender_device_id, m.key_id, m.iv, m.ciphertext, m.aad,
+			SELECT m.id, m.client_message_id, m.sender_id, m.receiver_id, m.content, m.encrypted, m.e2ee_v, m.alg, m.sender_device_id, m.key_id, m.iv, m.ciphertext, m.aad, m.eph_pub, m.e2ee_envelopes,
 			       m.status, m.created_at, m.delivered_at, m.read_at, f.file_name, f.file_path, f.content_type,
 			       CASE WHEN m.sender_id = ? THEN m.receiver_id ELSE m.sender_id END AS peer_user_id,
 			       ROW_NUMBER() OVER (
@@ -490,7 +503,7 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 			WHERE (m.sender_id = ? AND m.receiver_id IN (` + placeholders + `))
 			   OR (m.receiver_id = ? AND m.sender_id IN (` + placeholders + `))
 		)
-		SELECT id, sender_id, receiver_id, content, encrypted, e2ee_v, alg, sender_device_id, key_id, iv, ciphertext, aad,
+		SELECT id, client_message_id, sender_id, receiver_id, content, encrypted, e2ee_v, alg, sender_device_id, key_id, iv, ciphertext, aad, eph_pub, e2ee_envelopes,
 		       status, created_at, delivered_at, read_at, file_name, file_path, content_type, peer_user_id
 		FROM ranked_messages
 		WHERE rn = 1
@@ -508,75 +521,52 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 	}
 	defer msgRows.Close()
 	for msgRows.Next() {
-			var (
-				msgID, msgSenderID, msgReceiverID                     sql.NullInt64
-				msgContent, msgStatus, msgCreatedAt                   sql.NullString
-				msgDeliveredAt, msgReadAt                             sql.NullString
-				fileName, filePath, fileType                          sql.NullString
-				e2eeVersion, encrypted                                sql.NullInt64
-				algorithm, senderDeviceID, keyID, iv, ciphertext, aad sql.NullString
-				peerUserID                                            int
-			)
-			if err := msgRows.Scan(
-				&msgID, &msgSenderID, &msgReceiverID, &msgContent, &encrypted, &e2eeVersion, &algorithm, &senderDeviceID, &keyID, &iv, &ciphertext, &aad,
-				&msgStatus, &msgCreatedAt, &msgDeliveredAt, &msgReadAt, &fileName, &filePath, &fileType, &peerUserID,
-			); err == nil && msgID.Valid {
-				lastMsg := &models.Message{
-					ID:         int(msgID.Int64),
-					SenderID:   int(msgSenderID.Int64),
-					ReceiverID: int(msgReceiverID.Int64),
-					Content:    msgContent.String,
-					Encrypted:  encrypted.Valid && encrypted.Int64 != 0,
-					Status:     msgStatus.String,
-				}
-				if e2eeVersion.Valid {
-					v := int(e2eeVersion.Int64)
-					lastMsg.E2EEVersion = &v
-				}
-				if algorithm.Valid {
-					lastMsg.Algorithm = &algorithm.String
-				}
-				if senderDeviceID.Valid {
-					lastMsg.SenderDeviceID = &senderDeviceID.String
-				}
-				if keyID.Valid {
-					lastMsg.KeyID = &keyID.String
-				}
-				if iv.Valid {
-					lastMsg.IV = &iv.String
-				}
-				if ciphertext.Valid {
-					lastMsg.Ciphertext = &ciphertext.String
-				}
-				if aad.Valid {
-					lastMsg.AAD = &aad.String
-				}
-				if msgCreatedAt.Valid {
-					if parsed, ok := parseSQLiteTimestamp(msgCreatedAt.String); ok {
-						lastMsg.CreatedAt = parsed
-					}
-				}
-				if msgDeliveredAt.Valid {
-					if parsed, ok := parseSQLiteTimestamp(msgDeliveredAt.String); ok {
-						lastMsg.DeliveredAt = &parsed
-					}
-				}
-				if msgReadAt.Valid {
-					if parsed, ok := parseSQLiteTimestamp(msgReadAt.String); ok {
-						lastMsg.ReadAt = &parsed
-					}
-				}
-				if fileName.Valid {
-					lastMsg.FileName = &fileName.String
-					fileURL := "/api/files/" + filepath.Base(filePath.String)
-					lastMsg.FileURL = &fileURL
-					if fileType.Valid {
-						lastMsg.FileType = &fileType.String
-					}
-				}
-				lastMsgMap[peerUserID] = lastMsg
+		var (
+			msgID, msgSenderID, msgReceiverID   sql.NullInt64
+			msgContent, msgStatus, msgCreatedAt sql.NullString
+			msgDeliveredAt, msgReadAt           sql.NullString
+			fileName, filePath, fileType        sql.NullString
+			e2eeFields                          e2eeScanFields
+			peerUserID                          int
+		)
+		if err := msgRows.Scan(
+			&msgID, &e2eeFields.clientMsgID, &msgSenderID, &msgReceiverID, &msgContent, &e2eeFields.encrypted, &e2eeFields.e2eeVersion, &e2eeFields.algorithm, &e2eeFields.senderDeviceID, &e2eeFields.keyID, &e2eeFields.iv, &e2eeFields.ciphertext, &e2eeFields.aad, &e2eeFields.ephPub, &e2eeFields.envs,
+			&msgStatus, &msgCreatedAt, &msgDeliveredAt, &msgReadAt, &fileName, &filePath, &fileType, &peerUserID,
+		); err == nil && msgID.Valid {
+			lastMsg := &models.Message{
+				ID:         int(msgID.Int64),
+				SenderID:   int(msgSenderID.Int64),
+				ReceiverID: int(msgReceiverID.Int64),
+				Content:    msgContent.String,
+				Status:     msgStatus.String,
 			}
+			e2eeFields.applyToMessage(lastMsg)
+			if msgCreatedAt.Valid {
+				if parsed, ok := parseSQLiteTimestamp(msgCreatedAt.String); ok {
+					lastMsg.CreatedAt = parsed
+				}
+			}
+			if msgDeliveredAt.Valid {
+				if parsed, ok := parseSQLiteTimestamp(msgDeliveredAt.String); ok {
+					lastMsg.DeliveredAt = &parsed
+				}
+			}
+			if msgReadAt.Valid {
+				if parsed, ok := parseSQLiteTimestamp(msgReadAt.String); ok {
+					lastMsg.ReadAt = &parsed
+				}
+			}
+			if fileName.Valid {
+				lastMsg.FileName = &fileName.String
+				fileURL := "/api/files/" + filepath.Base(filePath.String)
+				lastMsg.FileURL = &fileURL
+				if fileType.Valid {
+					lastMsg.FileType = &fileType.String
+				}
+			}
+			lastMsgMap[peerUserID] = lastMsg
 		}
+	}
 	if err := msgRows.Err(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch conversations")})
 		return
@@ -1882,163 +1872,6 @@ func (h *MessageHandler) DeleteAccount(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
-}
-
-// UpsertDeviceKey stores or rotates the current user's device public key.
-func (h *MessageHandler) UpsertDeviceKey(c *gin.Context) {
-	userID, exists := c.Get("user_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": __("unauthorized")})
-		return
-	}
-
-	var payload DeviceKeyPayload
-	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": __("invalid request")})
-		return
-	}
-
-	payload.DeviceID = strings.TrimSpace(payload.DeviceID)
-	payload.Algorithm = strings.TrimSpace(payload.Algorithm)
-	payload.PublicKey = strings.TrimSpace(payload.PublicKey)
-	payload.KeyID = strings.TrimSpace(payload.KeyID)
-	if payload.DeviceID == "" || payload.Algorithm == "" || payload.PublicKey == "" || payload.KeyID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": __("device_id, algorithm, public_key and key_id are required")})
-		return
-	}
-
-	valOrNil := func(ptr *string) interface{} {
-		if ptr == nil {
-			return nil
-		}
-		return *ptr
-	}
-	intOrNil := func(ptr *int) interface{} {
-		if ptr == nil {
-			return nil
-		}
-		return *ptr
-	}
-
-	ctx := c.Request.Context()
-	_, err := h.db.ExecContext(ctx, `
-		INSERT INTO user_device_keys (
-			user_id, device_id, algorithm, public_key, key_id,
-			enc_private_key, enc_private_key_iv, kdf_salt, kdf_iterations, kdf_alg, key_wrap_version, updated_at
-		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(user_id, device_id, key_id)
-		DO UPDATE SET
-			algorithm = excluded.algorithm,
-			public_key = excluded.public_key,
-			enc_private_key = COALESCE(excluded.enc_private_key, user_device_keys.enc_private_key),
-			enc_private_key_iv = COALESCE(excluded.enc_private_key_iv, user_device_keys.enc_private_key_iv),
-			kdf_salt = COALESCE(excluded.kdf_salt, user_device_keys.kdf_salt),
-			kdf_iterations = COALESCE(excluded.kdf_iterations, user_device_keys.kdf_iterations),
-			kdf_alg = COALESCE(excluded.kdf_alg, user_device_keys.kdf_alg),
-			key_wrap_version = COALESCE(excluded.key_wrap_version, user_device_keys.key_wrap_version),
-			updated_at = CURRENT_TIMESTAMP,
-			revoked_at = NULL
-	`, userID.(int), payload.DeviceID, payload.Algorithm, payload.PublicKey, payload.KeyID,
-		valOrNil(payload.EncPrivateKey), valOrNil(payload.EncPrivateKeyIV), valOrNil(payload.KDFSalt), intOrNil(payload.KDFIterations), valOrNil(payload.KDFAlg), intOrNil(payload.KeyWrapVersion))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to store device key")})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"ok": true, "device_id": payload.DeviceID, "key_id": payload.KeyID})
-}
-
-// GetUserDeviceKeys returns active device public keys for a target user.
-func (h *MessageHandler) GetUserDeviceKeys(c *gin.Context) {
-	userIDStr := c.Param("id")
-	userID, err := strconv.Atoi(userIDStr)
-	if err != nil || userID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": __("invalid user id")})
-		return
-	}
-
-	ctx := c.Request.Context()
-	rows, err := h.db.QueryContext(ctx, `
-		SELECT device_id, algorithm, public_key, key_id
-		FROM user_device_keys
-		WHERE user_id = ? AND revoked_at IS NULL
-		ORDER BY COALESCE(updated_at, created_at) DESC
-	`, userID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch device keys")})
-		return
-	}
-	defer rows.Close()
-
-	devices := make([]DeviceKeyResponse, 0)
-	for rows.Next() {
-		var device DeviceKeyResponse
-		if err := rows.Scan(&device.DeviceID, &device.Algorithm, &device.PublicKey, &device.KeyID); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to scan device key")})
-			return
-		}
-		devices = append(devices, device)
-	}
-
-	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to read device keys")})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"devices": devices})
-}
-
-// GetMyDeviceKeys returns the caller's device keys including encrypted private key metadata.
-func (h *MessageHandler) GetMyDeviceKeys(c *gin.Context) {
-	userID, exists := c.Get("user_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": __("unauthorized")})
-		return
-	}
-
-	ctx := c.Request.Context()
-	rows, err := h.db.QueryContext(ctx, `
-		SELECT device_id, algorithm, public_key, key_id,
-		       enc_private_key, enc_private_key_iv, kdf_salt, kdf_iterations, kdf_alg, key_wrap_version, updated_at
-		FROM user_device_keys
-		WHERE user_id = ? AND revoked_at IS NULL
-		ORDER BY COALESCE(updated_at, created_at) DESC
-	`, userID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch device keys")})
-		return
-	}
-	defer rows.Close()
-
-	devices := make([]DeviceKeyResponse, 0)
-	for rows.Next() {
-		var device DeviceKeyResponse
-		if err := rows.Scan(
-			&device.DeviceID,
-			&device.Algorithm,
-			&device.PublicKey,
-			&device.KeyID,
-			&device.EncPrivateKey,
-			&device.EncPrivateKeyIV,
-			&device.KDFSalt,
-			&device.KDFIterations,
-			&device.KDFAlg,
-			&device.KeyWrapVersion,
-			new(interface{}), // updated_at ignored in response
-		); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to scan device key")})
-			return
-		}
-		devices = append(devices, device)
-	}
-
-	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to read device keys")})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"devices": devices})
 }
 
 // GetMyProfile returns the current user's profile

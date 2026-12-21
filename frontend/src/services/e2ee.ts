@@ -1,4 +1,8 @@
-import type { DeviceKey, E2EEEncryptedPayload } from '../types';
+import type { DeviceKey, E2EEEncryptedPayload, E2EEEnvelope, Message } from '../types';
+
+const MIN_KDF_ITERATIONS = 100000;
+const MAX_KDF_ITERATIONS = 2000000;
+const MAX_DEVICES_PER_USER = 10;
 
 export function getCrypto(): Crypto {
   const c = typeof crypto !== 'undefined' ? crypto : (typeof window !== 'undefined' ? window.crypto : null);
@@ -98,6 +102,51 @@ export async function encryptPrivateKeyForBackup(
   };
 }
 
+export function sanitizePublicECDHJwk(raw: unknown): JsonWebKey {
+  const jwk = raw as Partial<JsonWebKey> | null | undefined;
+  if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string') {
+    throw new Error('invalid ECDH public JWK');
+  }
+  if (base64UrlToBytes(jwk.x).length !== 32 || base64UrlToBytes(jwk.y).length !== 32) {
+    throw new Error('invalid ECDH coordinate length');
+  }
+  return {
+    kty: 'EC',
+    crv: 'P-256',
+    x: jwk.x,
+    y: jwk.y,
+  };
+}
+
+function encodePublicJwk(jwk: JsonWebKey): string {
+  return utf8ToBase64Url(JSON.stringify(sanitizePublicECDHJwk(jwk)));
+}
+
+async function importECDHPrivateKey(privateJwk: JsonWebKey): Promise<CryptoKey> {
+  return getCrypto().subtle.importKey(
+    'jwk',
+    privateJwk,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    ['deriveBits']
+  );
+}
+
+async function importECDHPublicKeyFromB64(encoded: string): Promise<CryptoKey> {
+  const publicJwk = sanitizePublicECDHJwk(JSON.parse(base64UrlToUtf8(encoded)));
+  return getCrypto().subtle.importKey(
+    'jwk',
+    publicJwk,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    []
+  );
+}
+
+async function importAesGcmKey(rawBytes: BufferSource, usages: KeyUsage[]): Promise<CryptoKey> {
+  return getCrypto().subtle.importKey('raw', rawBytes, { name: 'AES-GCM' }, false, usages);
+}
+
 export async function decryptPrivateKeyBackup(
   device: Partial<DeviceKey>,
   password: string
@@ -113,53 +162,369 @@ export async function decryptPrivateKeyBackup(
   ) {
     throw new Error('missing backup fields');
   }
+  if (device.kdf_alg && device.kdf_alg !== 'PBKDF2-SHA256') {
+    throw new Error('unsupported backup KDF algorithm');
+  }
+  if (device.key_wrap_version != null && device.key_wrap_version !== 1) {
+    throw new Error('unsupported key wrap version');
+  }
+  if (device.kdf_iterations < MIN_KDF_ITERATIONS || device.kdf_iterations > MAX_KDF_ITERATIONS) {
+    throw new Error('invalid KDF iteration count');
+  }
   const crypto = getCrypto();
-  const saltBytes = base64UrlToBytes(device.kdf_salt);
-  const ivBytes = base64UrlToBytes(device.enc_private_key_iv);
-  const derivedKey = await derivePasswordKey(password, saltBytes, device.kdf_iterations);
+  const derivedKey = await derivePasswordKey(
+    password,
+    base64UrlToBytes(device.kdf_salt),
+    device.kdf_iterations
+  );
   const decrypted = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: ivBytes as BufferSource },
+    { name: 'AES-GCM', iv: base64UrlToBytes(device.enc_private_key_iv) as BufferSource },
     derivedKey,
     base64UrlToBytes(device.enc_private_key) as BufferSource
   );
   const privateJwk = JSON.parse(new TextDecoder().decode(decrypted)) as JsonWebKey;
-  return {
-    privateJwk,
-    publicJwk: JSON.parse(base64UrlToUtf8(device.public_key || '')) as JsonWebKey,
-  };
+  if (typeof privateJwk?.d !== 'string') {
+    throw new Error('invalid decrypted private JWK');
+  }
+  const publicJwk = sanitizePublicECDHJwk(privateJwk);
+  if (device.public_key) {
+    const serverPub = sanitizePublicECDHJwk(JSON.parse(base64UrlToUtf8(device.public_key)));
+    if (serverPub.x !== publicJwk.x || serverPub.y !== publicJwk.y) {
+      throw new Error('server public key does not match private key backup');
+    }
+  }
+  return { privateJwk, publicJwk };
 }
-
-// --- ECDH + AES-GCM ---
 
 export async function deriveAesKeyFromDevice(
   privateJwk: JsonWebKey,
   device: Partial<DeviceKey>
 ): Promise<CryptoKey> {
-  const crypto = getCrypto();
-  const privateKey = await crypto.subtle.importKey(
-    'jwk',
-    privateJwk,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    ['deriveBits']
-  );
-  const publicJwk = JSON.parse(base64UrlToUtf8(device.public_key || ''));
-  const recipientPublicKey = await crypto.subtle.importKey(
-    'jwk',
-    publicJwk,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    []
-  );
-  const bits = await crypto.subtle.deriveBits(
+  const [privateKey, recipientPublicKey] = await Promise.all([
+    importECDHPrivateKey(privateJwk),
+    importECDHPublicKeyFromB64(device.public_key || ''),
+  ]);
+  const bits = await getCrypto().subtle.deriveBits(
     { name: 'ECDH', public: recipientPublicKey },
     privateKey,
     256
   );
-  return crypto.subtle.importKey('raw', bits as BufferSource, { name: 'AES-GCM' }, false, [
-    'encrypt',
-    'decrypt',
+  return importAesGcmKey(bits as BufferSource, ['encrypt', 'decrypt']);
+}
+
+export function buildMessageAADBytes(params: {
+  e2eeVersion: number;
+  alg: string;
+  senderId: number;
+  receiverId: number;
+  senderDeviceId: string;
+  senderKeyId: string;
+  clientMessageId: string;
+  ephPub: string;
+}): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify([
+      params.e2eeVersion,
+      params.alg,
+      Number(params.senderId),
+      Number(params.receiverId),
+      params.senderDeviceId,
+      params.senderKeyId,
+      params.clientMessageId,
+      params.ephPub,
+    ])
+  );
+}
+
+async function deriveV2WrappingKey(
+  privKey1: CryptoKey,
+  pubKey1: CryptoKey,
+  privKey2: CryptoKey,
+  pubKey2: CryptoKey,
+  saltBytes: Uint8Array,
+  infoStr: string
+): Promise<CryptoKey> {
+  const crypto = getCrypto();
+  const [ss1Buf, ss2Buf] = await Promise.all([
+    crypto.subtle.deriveBits({ name: 'ECDH', public: pubKey1 }, privKey1, 256),
+    crypto.subtle.deriveBits({ name: 'ECDH', public: pubKey2 }, privKey2, 256),
   ]);
+  const ikm = new Uint8Array(ss1Buf.byteLength + ss2Buf.byteLength);
+  ikm.set(new Uint8Array(ss1Buf), 0);
+  ikm.set(new Uint8Array(ss2Buf), ss1Buf.byteLength);
+  const hkdfKey = await crypto.subtle.importKey('raw', ikm as BufferSource, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: saltBytes as BufferSource,
+      info: new TextEncoder().encode(infoStr) as BufferSource,
+    },
+    hkdfKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+function buildEnvelopeInfo(
+  senderId: number,
+  senderDeviceId: string,
+  senderKeyId: string,
+  targetUserId: number,
+  targetDeviceId: string,
+  targetKeyId: string
+): string {
+  return `payambar-e2ee-v2|${Number(senderId)}|${senderDeviceId}|${senderKeyId}->${Number(targetUserId)}|${targetDeviceId}|${targetKeyId}`;
+}
+
+async function wrapMessageKeyForTarget(params: {
+  ephPrivKey: CryptoKey;
+  senderStaticPrivKey: CryptoKey;
+  senderId: number;
+  senderDeviceId: string;
+  senderKeyId: string;
+  targetUserId: number;
+  targetDeviceId: string;
+  targetKeyId: string;
+  targetPublicKeyB64: string;
+  ivBytes: Uint8Array;
+  aadBytes: Uint8Array;
+  mkBytes: Uint8Array;
+}): Promise<E2EEEnvelope> {
+  const crypto = getCrypto();
+  const targetPubKey = await importECDHPublicKeyFromB64(params.targetPublicKeyB64);
+  const wrapKey = await deriveV2WrappingKey(
+    params.ephPrivKey,
+    targetPubKey,
+    params.senderStaticPrivKey,
+    targetPubKey,
+    params.ivBytes,
+    buildEnvelopeInfo(
+      params.senderId,
+      params.senderDeviceId,
+      params.senderKeyId,
+      params.targetUserId,
+      params.targetDeviceId,
+      params.targetKeyId
+    )
+  );
+  const wrapIv = crypto.getRandomValues(new Uint8Array(12));
+  const wrappedBuf = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: wrapIv as BufferSource, additionalData: params.aadBytes as BufferSource },
+    wrapKey,
+    params.mkBytes as BufferSource
+  );
+  return {
+    u: params.targetUserId,
+    d: params.targetDeviceId,
+    k: params.targetKeyId,
+    iv: bytesToBase64Url(wrapIv),
+    wk: bytesToBase64Url(new Uint8Array(wrappedBuf)),
+  };
+}
+
+export async function encryptTextV2(params: {
+  senderId: number;
+  senderPrivateJwk: JsonWebKey;
+  senderPublicJwk: JsonWebKey;
+  senderDeviceId: string;
+  senderKeyId: string;
+  receiverId: number;
+  recipientDevices: Partial<DeviceKey>[];
+  senderDevices?: Partial<DeviceKey>[];
+  clientMessageId: string;
+  plainText: string;
+}): Promise<E2EEEncryptedPayload> {
+  const crypto = getCrypto();
+  if (!params.clientMessageId) {
+    throw new Error('clientMessageId is required for E2EE v2');
+  }
+  const [senderStaticPriv, ephPair] = await Promise.all([
+    importECDHPrivateKey(params.senderPrivateJwk),
+    crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']),
+  ]);
+  const ephPub = encodePublicJwk(await crypto.subtle.exportKey('jwk', ephPair.publicKey));
+  const mkBytes = crypto.getRandomValues(new Uint8Array(32));
+  const mkKey = await importAesGcmKey(mkBytes as BufferSource, ['encrypt']);
+  const ivBytes = crypto.getRandomValues(new Uint8Array(12));
+  const aadBytes = buildMessageAADBytes({
+    e2eeVersion: 2,
+    alg: 'AES-256-GCM',
+    senderId: params.senderId,
+    receiverId: params.receiverId,
+    senderDeviceId: params.senderDeviceId,
+    senderKeyId: params.senderKeyId,
+    clientMessageId: params.clientMessageId,
+    ephPub,
+  });
+  const ciphertextBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: ivBytes as BufferSource, additionalData: aadBytes as BufferSource },
+    mkKey,
+    new TextEncoder().encode(params.plainText) as BufferSource
+  );
+
+  const targets: Array<{ userId: number; device: Partial<DeviceKey> }> = [
+    ...(params.recipientDevices || []).slice(0, MAX_DEVICES_PER_USER).map((device) => ({
+      userId: Number(params.receiverId),
+      device,
+    })),
+    {
+      userId: Number(params.senderId),
+      device: {
+        device_id: params.senderDeviceId,
+        key_id: params.senderKeyId,
+        public_key: encodePublicJwk(params.senderPublicJwk),
+      },
+    },
+    ...(params.senderDevices || []).slice(0, MAX_DEVICES_PER_USER).map((device) => ({
+      userId: Number(params.senderId),
+      device,
+    })),
+  ];
+
+  const seen = new Set<string>();
+  const envelopes: E2EEEnvelope[] = [];
+  let hasRecipientEnvelope = false;
+
+  for (const target of targets) {
+    const devId = target.device.device_id;
+    const keyId = target.device.key_id;
+    const pubStr = target.device.public_key;
+    if (!devId || !keyId || !pubStr) continue;
+    const dedupKey = `${target.userId}:${devId}:${keyId}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    if (envelopes.length >= 20) break;
+
+    try {
+      const envelope = await wrapMessageKeyForTarget({
+        ephPrivKey: ephPair.privateKey,
+        senderStaticPrivKey: senderStaticPriv,
+        senderId: params.senderId,
+        senderDeviceId: params.senderDeviceId,
+        senderKeyId: params.senderKeyId,
+        targetUserId: target.userId,
+        targetDeviceId: devId,
+        targetKeyId: keyId,
+        targetPublicKeyB64: pubStr,
+        ivBytes,
+        aadBytes,
+        mkBytes,
+      });
+      envelopes.push(envelope);
+      if (target.userId === Number(params.receiverId)) {
+        hasRecipientEnvelope = true;
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  if (!hasRecipientEnvelope) {
+    throw new Error('no valid recipient device keys');
+  }
+
+  return {
+    encrypted: true,
+    e2ee_v: 2,
+    alg: 'AES-256-GCM',
+    sender_device_id: params.senderDeviceId,
+    key_id: params.senderKeyId,
+    iv: bytesToBase64Url(ivBytes),
+    ciphertext: bytesToBase64Url(new Uint8Array(ciphertextBuffer)),
+    aad: bytesToBase64Url(aadBytes),
+    eph_pub: ephPub,
+    envelopes,
+  };
+}
+
+export async function decryptTextV2(params: {
+  myUserId: number;
+  myPrivateJwk: JsonWebKey;
+  myDeviceId: string;
+  myKeyId: string;
+  senderStaticPublicKeyB64: string;
+  msg: Partial<Message>;
+}): Promise<string> {
+  const crypto = getCrypto();
+  const { msg } = params;
+  if (
+    msg.e2ee_v !== 2 ||
+    msg.alg !== 'AES-256-GCM' ||
+    !msg.sender_id ||
+    !msg.receiver_id ||
+    !msg.sender_device_id ||
+    !msg.key_id ||
+    !msg.client_message_id ||
+    !msg.eph_pub ||
+    !msg.aad ||
+    !msg.iv ||
+    !msg.ciphertext ||
+    !Array.isArray(msg.envelopes)
+  ) {
+    throw new Error('missing E2EE v2 fields');
+  }
+
+  const expectedAadBytes = buildMessageAADBytes({
+    e2eeVersion: 2,
+    alg: msg.alg,
+    senderId: msg.sender_id,
+    receiverId: msg.receiver_id,
+    senderDeviceId: msg.sender_device_id,
+    senderKeyId: msg.key_id,
+    clientMessageId: msg.client_message_id,
+    ephPub: msg.eph_pub,
+  });
+  if (msg.aad !== bytesToBase64Url(expectedAadBytes)) {
+    throw new Error('AAD mismatch');
+  }
+
+  const envelope = msg.envelopes.find(
+    (e) =>
+      Number(e.u) === Number(params.myUserId) &&
+      e.d === params.myDeviceId &&
+      e.k === params.myKeyId
+  );
+  if (!envelope) {
+    throw new Error('no matching key envelope for this device');
+  }
+
+  const [myStaticPriv, ephPubKey, senderPubKey] = await Promise.all([
+    importECDHPrivateKey(params.myPrivateJwk),
+    importECDHPublicKeyFromB64(msg.eph_pub),
+    importECDHPublicKeyFromB64(params.senderStaticPublicKeyB64),
+  ]);
+
+  const ivBytes = base64UrlToBytes(msg.iv);
+  const wrapKey = await deriveV2WrappingKey(
+    myStaticPriv,
+    ephPubKey,
+    myStaticPriv,
+    senderPubKey,
+    ivBytes,
+    buildEnvelopeInfo(
+      msg.sender_id,
+      msg.sender_device_id,
+      msg.key_id,
+      params.myUserId,
+      params.myDeviceId,
+      params.myKeyId
+    )
+  );
+
+  const mkBuffer = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: base64UrlToBytes(envelope.iv) as BufferSource, additionalData: expectedAadBytes as BufferSource },
+    wrapKey,
+    base64UrlToBytes(envelope.wk) as BufferSource
+  );
+  const mkKey = await importAesGcmKey(mkBuffer, ['decrypt']);
+  const plaintextBuffer = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: ivBytes as BufferSource, additionalData: expectedAadBytes as BufferSource },
+    mkKey,
+    base64UrlToBytes(msg.ciphertext) as BufferSource
+  );
+  return new TextDecoder().decode(plaintextBuffer);
 }
 
 export async function encryptTextWithDevice(

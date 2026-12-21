@@ -1,7 +1,9 @@
 package ws
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +32,7 @@ func setupTestDB(t *testing.T) *sql.DB {
 
 		CREATE TABLE IF NOT EXISTS messages (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			client_message_id TEXT,
 			sender_id INTEGER NOT NULL,
 			receiver_id INTEGER NOT NULL,
 			content TEXT NOT NULL,
@@ -41,11 +44,33 @@ func setupTestDB(t *testing.T) *sql.DB {
 			iv TEXT,
 			ciphertext TEXT,
 			aad TEXT,
+			eph_pub TEXT,
+			e2ee_envelopes TEXT,
 			status TEXT DEFAULT 'sent',
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			delivered_at TIMESTAMP,
 			read_at TIMESTAMP,
 			reply_to_id INTEGER
+		);
+
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client_msg_id ON messages(sender_id, client_message_id) WHERE client_message_id IS NOT NULL AND client_message_id != '';
+
+		CREATE TABLE IF NOT EXISTS user_device_keys (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL,
+			device_id TEXT NOT NULL,
+			algorithm TEXT NOT NULL,
+			public_key TEXT NOT NULL,
+			key_id TEXT NOT NULL,
+			enc_private_key TEXT,
+			enc_private_key_iv TEXT,
+			kdf_salt TEXT,
+			kdf_iterations INTEGER,
+			kdf_alg TEXT,
+			key_wrap_version INTEGER,
+			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			revoked_at TIMESTAMP
 		);
 
 		CREATE TABLE IF NOT EXISTS message_reactions (
@@ -373,42 +398,107 @@ func TestMessageSaveToDatabase(t *testing.T) {
 	}
 }
 
+func makeTestWSECDHPub(seed byte) string {
+	jwk, _ := json.Marshal(map[string]string{
+		"kty": "EC",
+		"crv": "P-256",
+		"x":   base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{seed}, 32)),
+		"y":   base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{seed + 1}, 32)),
+	})
+	return base64.RawURLEncoding.EncodeToString(jwk)
+}
+
 func TestHandleEncryptedMessageEvent(t *testing.T) {
 	db := setupTestDB(t)
 	defer db.Close()
+
+	pub := makeTestWSECDHPub(5)
+	if _, err := db.Exec(
+		`INSERT INTO user_device_keys (user_id, device_id, algorithm, public_key, key_id) VALUES (1, 'web-device-1', 'ECDH-P256', ?, 'k-1')`,
+		pub,
+	); err != nil {
+		t.Fatalf("failed to seed device key: %v", err)
+	}
 
 	hub := NewHub(db)
 	defer hub.Stop()
 	go hub.Run()
 	time.Sleep(10 * time.Millisecond)
 
+	validIV := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 12))
+	validCipher := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 24))
+	validAAD := base64.RawURLEncoding.EncodeToString([]byte("aad"))
+	validWK := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 48))
+
 	client := &Client{userID: 1, hub: hub, send: make(chan interface{}, 256)}
-	event := &InboundEvent{
+
+	client.handleMessageEvent(&InboundEvent{
 		Type:           "message",
 		ReceiverID:     2,
+		ClientMsgID:    "c-spoof",
+		Encrypted:      true,
+		E2EEVersion:    1,
+		Algorithm:      "AES-256-GCM",
+		SenderDeviceID: "unknown-device",
+		KeyID:          "k-1",
+		IV:             validIV,
+		Ciphertext:     validCipher,
+	})
+
+	client.handleMessageEvent(&InboundEvent{
+		Type:           "message",
+		ReceiverID:     2,
+		ClientMsgID:    "c-bad-iv",
 		Encrypted:      true,
 		E2EEVersion:    1,
 		Algorithm:      "AES-256-GCM",
 		SenderDeviceID: "web-device-1",
 		KeyID:          "k-1",
-		IV:             "iv-b64",
-		Ciphertext:     "cipher-b64",
-		AAD:            "aad-b64",
+		IV:             "short",
+		Ciphertext:     validCipher,
+	})
+
+	v2Event := &InboundEvent{
+		Type:               "message",
+		ReceiverID:         2,
+		ClientMsgID:        "c-v2-1",
+		Encrypted:          true,
+		E2EEVersion:        2,
+		Algorithm:          "AES-256-GCM",
+		SenderDeviceID:     "web-device-1",
+		KeyID:              "k-1",
+		IV:                 validIV,
+		Ciphertext:         validCipher,
+		AAD:                validAAD,
+		EphemeralPublicKey: makeTestWSECDHPub(7),
+		Envelopes: []models.E2EEEnvelope{
+			{UserID: 2, DeviceID: "bob-d", KeyID: "bob-k", IV: validIV, WrappedKey: validWK},
+			{UserID: 1, DeviceID: "web-device-1", KeyID: "k-1", IV: validIV, WrappedKey: validWK},
+		},
 	}
 
-	client.handleMessageEvent(event)
+	client.handleMessageEvent(v2Event)
+	client.handleMessageEvent(v2Event)
 
-	var encrypted int
-	var ciphertext, iv, alg string
-	err := db.QueryRow("SELECT encrypted, ciphertext, iv, alg FROM messages WHERE sender_id = 1 AND receiver_id = 2").Scan(&encrypted, &ciphertext, &iv, &alg)
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM messages WHERE sender_id = 1 AND receiver_id = 2").Scan(&count); err != nil {
+		t.Fatalf("Failed to count messages: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 accepted encrypted message (spoof/bad-iv/replay rejected), got %d", count)
+	}
+
+	var encrypted, version int
+	var ciphertext, iv, alg, ephPub, envs string
+	err := db.QueryRow("SELECT encrypted, e2ee_v, ciphertext, iv, alg, eph_pub, e2ee_envelopes FROM messages WHERE sender_id = 1 AND receiver_id = 2").Scan(&encrypted, &version, &ciphertext, &iv, &alg, &ephPub, &envs)
 	if err != nil {
 		t.Fatalf("Failed to query encrypted message: %v", err)
 	}
-	if encrypted != 1 {
-		t.Fatalf("expected encrypted=1, got %d", encrypted)
+	if encrypted != 1 || version != 2 {
+		t.Fatalf("expected encrypted=1 e2ee_v=2, got encrypted=%d e2ee_v=%d", encrypted, version)
 	}
-	if ciphertext != "cipher-b64" || iv != "iv-b64" || alg != "AES-256-GCM" {
-		t.Fatalf("unexpected envelope values: ciphertext=%s iv=%s alg=%s", ciphertext, iv, alg)
+	if ciphertext != validCipher || iv != validIV || alg != "AES-256-GCM" || ephPub == "" || envs == "" {
+		t.Fatalf("unexpected envelope values")
 	}
 }
 

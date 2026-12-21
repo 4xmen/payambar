@@ -34,6 +34,14 @@ export interface MessageReaction {
   reacted_by_me: boolean;
 }
 
+export interface E2EEEnvelope {
+  u: number;
+  d: string;
+  k: string;
+  iv: string;
+  wk: string;
+}
+
 export interface Message {
   id: number | null;
   client_message_id?: string;
@@ -55,6 +63,8 @@ export interface Message {
   iv?: string;
   ciphertext?: string;
   aad?: string;
+  eph_pub?: string;
+  envelopes?: E2EEEnvelope[];
 }
 
 export interface DeviceKey {
@@ -78,6 +88,9 @@ export interface E2EEEncryptedPayload {
   key_id: string;
   iv: string;
   ciphertext: string;
+  aad?: string;
+  eph_pub?: string;
+  envelopes?: E2EEEnvelope[];
 }
 
 export interface E2EEState {

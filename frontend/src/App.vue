@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { CallMediaType, Conversation, Message, SearchUser } from './types';
+import type { CallMediaType, Conversation, E2EEEncryptedPayload, Message, SearchUser } from './types';
 import { API_URL, setUnauthorizedHandler } from './services/api';
-import { unreadIncomingIds } from './services/messages';
+import { buildWsTextPayload, unreadIncomingIds } from './services/messages';
 import { findByUserId, markConversationRead } from './services/conversations';
 import { unsubscribePush } from './services/push';
 import { unlockAudio } from './services/sound';
@@ -230,9 +230,9 @@ async function onSendMessage() {
   msgs.clearReplyTarget();
   chatListOpen.value = false;
 
-  let encryptedPayload: any = null;
+  let encryptedPayload: E2EEEncryptedPayload | null = null;
   try {
-    encryptedPayload = await e2ee.encryptTextMessage(token.value, receiverId, content);
+    encryptedPayload = await e2ee.encryptTextMessage(token.value, receiverId, content, clientMessageId);
   } catch (err) {
     console.warn('Encryption error, sending plaintext:', err);
   }
@@ -242,16 +242,15 @@ async function onSendMessage() {
     e2ee.e2ee.noKeyWarnedRecipients[receiverId] = true;
   }
 
-  const payload = {
-    type: 'message',
-    receiver_id: receiverId,
-    content: encryptedPayload ? '' : content,
-    client_message_id: clientMessageId,
-    ...(replyToId ? { reply_to_id: replyToId } : {}),
-    ...(encryptedPayload || {}),
-  };
-
-  ws.sendWsJson(payload);
+  ws.sendWsJson(
+    buildWsTextPayload({
+      receiverId,
+      content,
+      clientMessageId,
+      replyToId,
+      encryptedPayload: encryptedPayload ? { ...encryptedPayload } : null,
+    })
+  );
 
   nextTick(() => {
     chatPanelRef.value?.scrollToBottom();
@@ -401,19 +400,21 @@ function onPullEnd() {
 
 async function saveCallLog(otherUserId: number, logText: string) {
   if (!token.value || !userId.value) return;
-  let encryptedPayload: any = null;
+  const clientMessageId = nextClientId('call');
+  let encryptedPayload: E2EEEncryptedPayload | null = null;
   try {
-    encryptedPayload = await e2ee.encryptTextMessage(token.value, otherUserId, logText);
+    encryptedPayload = await e2ee.encryptTextMessage(token.value, otherUserId, logText, clientMessageId);
   } catch (err) {
     console.warn('Encryption error for call log, sending plaintext:', err);
   }
-  ws.sendWsJson({
-    type: 'message',
-    receiver_id: otherUserId,
-    content: encryptedPayload ? '' : logText,
-    client_message_id: nextClientId('call'),
-    ...(encryptedPayload || {}),
-  });
+  ws.sendWsJson(
+    buildWsTextPayload({
+      receiverId: otherUserId,
+      content: logText,
+      clientMessageId,
+      encryptedPayload: encryptedPayload ? { ...encryptedPayload } : null,
+    })
+  );
 }
 
 function onStartCall(callType: CallMediaType = 'audio') {
@@ -588,32 +589,24 @@ async function onAuthenticated() {
     // 1. Connect WebSocket right away so status updates immediately
     ws.connectWebSocket();
 
-    // 2. Load conversations and profile in parallel
     await Promise.allSettled([
       convs.loadConversationsList(token.value, messages),
       auth.loadMyProfile(),
       call.loadWebRTCConfig(token.value),
-    ]);
-
-    // 3. Initialize E2EE in the background and hydrate encrypted previews
-    e2ee
-      .ensureE2EEReady(
+      e2ee.ensureE2EEReady(
         token.value,
         userId.value,
         auth.authPassword.value
-      )
-      .then(() => {
-        if (token.value && userId.value) {
-          convs.hydrateEncryptedConversationPreviews(
-            token.value,
-            messages,
-            (mList) => e2ee.decryptMessageList(token.value!, userId.value!, mList)
-          );
-        }
-      })
-      .catch((err) => {
-        console.warn('E2EE init error:', err);
-      });
+      ),
+    ]);
+
+    if (token.value && userId.value) {
+      await convs.hydrateEncryptedConversationPreviews(
+        token.value,
+        messages,
+        (mList) => e2ee.decryptMessageList(token.value!, userId.value!, mList)
+      );
+    }
   } finally {
     isAuthenticating = false;
   }

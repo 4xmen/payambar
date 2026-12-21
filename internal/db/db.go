@@ -85,6 +85,7 @@ func (db *DB) migrate() error {
 
 	CREATE TABLE IF NOT EXISTS messages (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		client_message_id TEXT,
 		sender_id INTEGER NOT NULL,
 		receiver_id INTEGER NOT NULL,
 		content TEXT NOT NULL,
@@ -96,6 +97,8 @@ func (db *DB) migrate() error {
 		iv TEXT,
 		ciphertext TEXT,
 		aad TEXT,
+		eph_pub TEXT,
+		e2ee_envelopes TEXT,
 		status TEXT DEFAULT 'sent',
 		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		delivered_at TIMESTAMP,
@@ -184,7 +187,19 @@ func (db *DB) migrate() error {
 	if err := db.ensureColumn("messages", "reply_to_id", "INTEGER"); err != nil {
 		return err
 	}
+	if err := db.ensureColumn("messages", "client_message_id", "TEXT"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("messages", "eph_pub", "TEXT"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("messages", "e2ee_envelopes", "TEXT"); err != nil {
+		return err
+	}
 	if _, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to_id)`); err != nil {
+		return err
+	}
+	if _, err := db.conn.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client_msg_id ON messages(sender_id, client_message_id) WHERE client_message_id IS NOT NULL AND client_message_id != ''`); err != nil {
 		return err
 	}
 

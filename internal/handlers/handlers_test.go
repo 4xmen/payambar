@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -67,6 +68,7 @@ func TestMain(m *testing.M) {
 
 		CREATE TABLE IF NOT EXISTS messages (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			client_message_id TEXT,
 			sender_id INTEGER NOT NULL,
 			receiver_id INTEGER NOT NULL,
 			content TEXT NOT NULL,
@@ -78,6 +80,8 @@ func TestMain(m *testing.M) {
 			iv TEXT,
 			ciphertext TEXT,
 			aad TEXT,
+			eph_pub TEXT,
+			e2ee_envelopes TEXT,
 			status TEXT DEFAULT 'sent',
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			delivered_at TIMESTAMP,
@@ -987,6 +991,18 @@ func TestDeleteAccountConversationMembershipCleanup(t *testing.T) {
 	}
 }
 
+func makeTestECDHPublicKey(seed byte) string {
+	x := bytes.Repeat([]byte{seed}, 32)
+	y := bytes.Repeat([]byte{seed + 1}, 32)
+	jwk, _ := json.Marshal(map[string]string{
+		"kty": "EC",
+		"crv": "P-256",
+		"x":   base64.RawURLEncoding.EncodeToString(x),
+		"y":   base64.RawURLEncoding.EncodeToString(y),
+	})
+	return base64.RawURLEncoding.EncodeToString(jwk)
+}
+
 func TestDeviceKeysAPI(t *testing.T) {
 	clearTestData()
 
@@ -999,14 +1015,20 @@ func TestDeviceKeysAPI(t *testing.T) {
 	user1ID := user2ID - 1
 	token1, _ := testAuthSvc.GenerateToken(user1ID, "keysuser1")
 
+	pub1 := makeTestECDHPublicKey(1)
+	pub2 := makeTestECDHPublicKey(9)
+	encPK := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	encIV := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 12))
+	kdfSalt := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{4}, 16))
+
 	body := map[string]interface{}{
 		"device_id":          "web-device-1",
-		"algorithm":          "X25519",
-		"public_key":         "base64pubkey",
+		"algorithm":          "ECDH-P256",
+		"public_key":         pub1,
 		"key_id":             "k-2026-01",
-		"enc_private_key":    "encpk",
-		"enc_private_key_iv": "iv",
-		"kdf_salt":           "salt",
+		"enc_private_key":    encPK,
+		"enc_private_key_iv": encIV,
+		"kdf_salt":           kdfSalt,
 		"kdf_iterations":     150000,
 		"kdf_alg":            "PBKDF2-SHA256",
 		"key_wrap_version":   1,
@@ -1018,7 +1040,7 @@ func TestDeviceKeysAPI(t *testing.T) {
 	w := httptest.NewRecorder()
 	testRouter.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("upsert device key status = %d, want 200", w.Code)
+		t.Fatalf("upsert device key status = %d, want 200 (%s)", w.Code, w.Body.String())
 	}
 
 	var count int
@@ -1077,8 +1099,68 @@ func TestDeviceKeysAPI(t *testing.T) {
 		t.Fatalf("expected 1 device key in self response")
 	}
 	selfDevice, _ := selfDevices[0].(map[string]interface{})
-	if selfDevice["enc_private_key"] != "encpk" || selfDevice["kdf_alg"] != "PBKDF2-SHA256" {
+	if selfDevice["enc_private_key"] != encPK || selfDevice["kdf_alg"] != "PBKDF2-SHA256" {
 		t.Fatalf("expected encrypted fields in self response")
+	}
+
+	reformattedJwk, _ := json.Marshal(map[string]interface{}{
+		"crv":     "P-256",
+		"ext":     true,
+		"key_ops": []string{},
+		"kty":     "EC",
+		"x":       base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)),
+		"y":       base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)),
+	})
+	reformattedBody, _ := json.Marshal(map[string]interface{}{
+		"device_id":  "web-device-1",
+		"algorithm":  "ECDH-P256",
+		"public_key": base64.RawURLEncoding.EncodeToString(reformattedJwk),
+		"key_id":     "k-2026-01",
+	})
+	req = httptest.NewRequest("POST", "/api/keys/devices", bytes.NewBuffer(reformattedBody))
+	req.Header.Set("Authorization", "Bearer "+token1)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	testRouter.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("same coordinates with ext/key_ops status = %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+
+	mismatchBody, _ := json.Marshal(map[string]interface{}{
+		"device_id":  "web-device-1",
+		"algorithm":  "ECDH-P256",
+		"public_key": pub2,
+		"key_id":     "k-2026-01",
+	})
+	req = httptest.NewRequest("POST", "/api/keys/devices", bytes.NewBuffer(mismatchBody))
+	req.Header.Set("Authorization", "Bearer "+token1)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	testRouter.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("mismatched public_key overwrite status = %d, want 409", w.Code)
+	}
+
+	badJwk, _ := json.Marshal(map[string]string{
+		"kty": "EC",
+		"crv": "P-256",
+		"x":   base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)),
+		"y":   base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)),
+		"d":   base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)),
+	})
+	privateLeakBody, _ := json.Marshal(map[string]interface{}{
+		"device_id":  "web-device-2",
+		"algorithm":  "ECDH-P256",
+		"public_key": base64.RawURLEncoding.EncodeToString(badJwk),
+		"key_id":     "k-2026-02",
+	})
+	req = httptest.NewRequest("POST", "/api/keys/devices", bytes.NewBuffer(privateLeakBody))
+	req.Header.Set("Authorization", "Bearer "+token1)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	testRouter.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("private key in public_key status = %d, want 400", w.Code)
 	}
 }
 

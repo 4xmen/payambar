@@ -164,6 +164,95 @@ describe('Composables', () => {
       inst1.resetE2EEState();
       expect(inst2.e2ee.ready).toBe(false);
     });
+
+    it('awaits initialization before encrypting and recovers legacy v1 outgoing messages across recipient key rotation', async () => {
+      const { resetE2EEState, ensureE2EEReady, encryptTextMessage, maybeDecryptMessage, e2ee } = useE2EE();
+      resetE2EEState();
+
+      const bobOldPair = await window.crypto.subtle.generateKey(
+        { name: 'ECDH', namedCurve: 'P-256' },
+        true,
+        ['deriveBits']
+      );
+      const bobOldPub = await window.crypto.subtle.exportKey('jwk', bobOldPair.publicKey);
+      const bobNewPair = await window.crypto.subtle.generateKey(
+        { name: 'ECDH', namedCurve: 'P-256' },
+        true,
+        ['deriveBits']
+      );
+      const bobNewPub = await window.crypto.subtle.exportKey('jwk', bobNewPair.publicKey);
+
+      const { utf8ToBase64Url, encryptTextWithDevice } = await import('@/services/e2ee');
+      const bobOldDevice = {
+        device_id: 'bob-old',
+        key_id: 'k-old',
+        algorithm: 'ECDH-P256',
+        public_key: utf8ToBase64Url(JSON.stringify(bobOldPub)),
+      };
+      const bobNewDevice = {
+        device_id: 'bob-new',
+        key_id: 'k-new',
+        algorithm: 'ECDH-P256',
+        public_key: utf8ToBase64Url(JSON.stringify(bobNewPub)),
+      };
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+        const url = String(input);
+        if (url.includes('/keys/devices/self')) {
+          return new Response(JSON.stringify({ devices: [] }), { status: 200 });
+        }
+        if (url.includes('/keys/devices')) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.includes('/keys/users/2/devices')) {
+          return new Response(JSON.stringify({ devices: [bobNewDevice, bobOldDevice] }), { status: 200 });
+        }
+        return new Response('{}', { status: 404 });
+      });
+
+      try {
+        const initPromise = ensureE2EEReady('tok', 1, 'pw');
+        const encryptedV2 = await encryptTextMessage('tok', 2, 'race-safe v2', 'cmid-10');
+        await initPromise;
+
+        expect(encryptedV2).not.toBeNull();
+        if (!encryptedV2) throw new Error('expected encrypted payload');
+        expect(encryptedV2.e2ee_v).toBe(2);
+
+        const decryptedV2Self = await maybeDecryptMessage('tok', 1, {
+          id: 50,
+          sender_id: 1,
+          receiver_id: 2,
+          client_message_id: 'cmid-10',
+          content: '',
+          status: 'sent',
+          created_at: new Date().toISOString(),
+          ...encryptedV2,
+        });
+        expect(decryptedV2Self.content).toBe('race-safe v2');
+
+        const legacyV1Payload = await encryptTextWithDevice(
+          e2ee.privateJwk!,
+          e2ee.deviceId,
+          e2ee.keyId,
+          bobOldDevice,
+          'legacy v1 history'
+        );
+        const decryptedV1Self = await maybeDecryptMessage('tok', 1, {
+          id: 51,
+          sender_id: 1,
+          receiver_id: 2,
+          content: '',
+          status: 'sent',
+          created_at: new Date().toISOString(),
+          ...legacyV1Payload,
+        });
+        expect(decryptedV1Self.content).toBe('legacy v1 history');
+      } finally {
+        fetchSpy.mockRestore();
+        resetE2EEState();
+      }
+    });
   });
 
   describe('useNetworkStatus', () => {
