@@ -55,6 +55,8 @@ export interface Message {
   file_name?: string;
   file_url?: string;
   file_content_type?: string;
+  file_size?: number;
+  upload_progress?: number;
   voice_duration?: number;
   encrypted?: boolean;
   e2ee_v?: number;
@@ -158,6 +160,14 @@ export interface ContextMenuState {
   y: number;
   message?: Message | null;
   conversation?: Conversation | null;
+}
+
+export interface PendingAttachment {
+  id: string;
+  file: File;
+  previewUrl: string;
+  isImage: boolean;
+  isVideo: boolean;
 }
 
 export interface VoicePreview {

@@ -25,6 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'open-menu', anchor: MenuAnchor, msg: Message): void;
   (e: 'preview-image', url: string): void;
+  (e: 'cancel-upload', clientMessageId: string): void;
   (e: 'toggle-reaction', msg: Message, emoji: string): void;
   (e: 'jump-message', messageId: number): void;
   (e: 'reply', msg: Message): void;
@@ -114,6 +115,7 @@ function openMenuAtButton(event: MouseEvent) {
           v-if="message.file_url"
           :message="message"
           @preview-image="emit('preview-image', $event)"
+          @cancel-upload="emit('cancel-upload', $event)"
         />
 
         <template v-else>

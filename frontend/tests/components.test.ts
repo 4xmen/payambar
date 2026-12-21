@@ -18,6 +18,7 @@ import AboutTab from '@/components/profile/tabs/AboutTab.vue';
 import AppearanceTab from '@/components/profile/tabs/AppearanceTab.vue';
 import NewChatModal from '@/components/chat/NewChatModal.vue';
 import MessageInputArea from '@/components/chat/MessageInputArea.vue';
+import MessageMedia from '@/components/chat/MessageMedia.vue';
 import VoicePlayer from '@/components/chat/VoicePlayer.vue';
 import MessageContextMenu from '@/components/chat/MessageContextMenu.vue';
 import ChatListPanel from '@/components/chat/ChatListPanel.vue';
@@ -668,6 +669,72 @@ describe('Component Unit Tests', () => {
       });
 
       expect(wrapper.find('.vp-time').text()).toBe('01:25');
+    });
+  });
+
+  describe('Attachment preview & MessageMedia.vue', () => {
+    it('renders staged attachments strip, enables send, and emits remove-attachment', async () => {
+      const file = new File(['hello'], 'doc.pdf', { type: 'application/pdf' });
+      const wrapper = mount(MessageInputArea, {
+        props: {
+          show: true,
+          recordingVoice: false,
+          recordingElapsedSec: 0,
+          pendingAttachments: [
+            { id: 'att-1', file, previewUrl: '', isImage: false, isVideo: false },
+          ],
+          uploadingFile: false,
+          sendingVoice: false,
+          messageText: '',
+        },
+      });
+
+      expect(wrapper.find('.attachment-preview-strip').exists()).toBe(true);
+      expect(wrapper.find('.attachment-name').text()).toBe('doc.pdf');
+      expect(wrapper.find('.send-btn').exists()).toBe(true);
+
+      await wrapper.find('.attachment-remove').trigger('click');
+      expect(wrapper.emitted('remove-attachment')?.[0]).toEqual(['att-1']);
+    });
+
+    it('renders file size and upload progress/cancel on MessageMedia', async () => {
+      const completed = mount(MessageMedia, {
+        props: {
+          message: {
+            id: 10,
+            sender_id: 1,
+            receiver_id: 2,
+            content: '',
+            file_name: 'report.pdf',
+            file_url: '/api/files/report.pdf',
+            file_size: 2048,
+            status: 'sent',
+            created_at: '2026-02-23T10:00:00Z',
+          },
+        },
+      });
+      expect(completed.find('.file-action').text()).toContain('2.0 KB');
+
+      const uploading = mount(MessageMedia, {
+        props: {
+          message: {
+            id: null,
+            client_message_id: 'upload-1',
+            sender_id: 1,
+            receiver_id: 2,
+            content: '',
+            file_name: 'report.pdf',
+            file_url: '#pending-upload',
+            file_size: 2048,
+            upload_progress: 42,
+            status: 'sending',
+            created_at: '2026-02-23T10:00:00Z',
+          },
+        },
+      });
+      expect(uploading.find('.file-action').text()).toContain('42%');
+      await uploading.find('.file-upload-cancel').trigger('click');
+      expect(uploading.emitted('cancel-upload')?.[0]).toEqual(['upload-1']);
     });
   });
 

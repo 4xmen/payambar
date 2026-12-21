@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { Message, VoicePreview } from '../../types';
+import type { Message, PendingAttachment, VoicePreview } from '../../types';
 import VoicePlayer from './VoicePlayer.vue';
-import { formatRecordingDuration, getReplyPreviewText } from '../../services/funcs';
+import { fileExtension, formatFileSize, formatRecordingDuration, getReplyPreviewText } from '../../services/funcs';
 
 const messageText = defineModel<string>('messageText', { default: '' });
 
@@ -13,6 +13,7 @@ const props = defineProps<{
   recordingElapsedSec: number;
   recordingLevels?: number[];
   voicePreview?: VoicePreview | null;
+  pendingAttachments?: PendingAttachment[];
   maxVoiceSec?: number;
   uploadingFile: boolean;
   sendingVoice: boolean;
@@ -22,6 +23,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'send'): void;
   (e: 'select-file', file: File): void;
+  (e: 'remove-attachment', id: string): void;
   (e: 'toggle-voice', options?: { silentShort?: boolean }): void;
   (e: 'toggle-voice-pause'): void;
   (e: 'preview-voice'): void;
@@ -34,6 +36,8 @@ const emit = defineEmits<{
 
 const replyPreviewText = computed(() => getReplyPreviewText(props.replyingTo));
 const hasText = computed(() => Boolean(messageText.value?.trim()));
+const hasAttachments = computed(() => Boolean(props.pendingAttachments?.length));
+const canSend = computed(() => hasText.value || hasAttachments.value);
 const maxLimitSec = computed(() => props.maxVoiceSec || 300);
 const isNearMaxDuration = computed(
   () => props.recordingVoice && maxLimitSec.value - props.recordingElapsedSec <= 30
@@ -44,7 +48,6 @@ const showMaxLimit = computed(
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
-const isDraggingOver = ref<boolean>(false);
 const holdCancelArmed = ref<boolean>(false);
 let lastTypingSentAt = 0;
 let holdTimer: ReturnType<typeof setTimeout> | null = null;
@@ -172,20 +175,34 @@ function onKeydown(event: KeyboardEvent) {
 
 function onFileChange(event: Event) {
   const target = event.target as HTMLInputElement;
-  const file = target.files?.[0];
-  if (file) {
-    emit('select-file', file);
+  const files = target.files;
+  if (files && files.length > 0) {
+    for (let i = 0; i < files.length; i++) {
+      emit('select-file', files[i]);
+    }
     target.value = '';
   }
 }
 
 function onPaste(event: ClipboardEvent) {
+  const plainText =
+    typeof event.clipboardData?.getData === 'function'
+      ? event.clipboardData.getData('text/plain')
+      : '';
+  if (plainText) return;
+
   const files = event.clipboardData?.files;
   if (files && files.length > 0) {
-    const file = files[0];
-    if (file.type.startsWith('image/') || file.type.startsWith('video/') || file.type.startsWith('audio/') || file.size > 0) {
+    let handled = false;
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (file.type.startsWith('image/') || file.type.startsWith('video/') || file.type.startsWith('audio/') || file.size > 0) {
+        emit('select-file', file);
+        handled = true;
+      }
+    }
+    if (handled) {
       event.preventDefault();
-      emit('select-file', file);
       return;
     }
   }
@@ -206,27 +223,6 @@ function onPaste(event: ClipboardEvent) {
   }
 }
 
-function onDragOver(event: DragEvent) {
-  event.preventDefault();
-  if (event.dataTransfer?.types?.includes('Files')) {
-    isDraggingOver.value = true;
-  }
-}
-
-function onDragLeave(event: DragEvent) {
-  event.preventDefault();
-  isDraggingOver.value = false;
-}
-
-function onDrop(event: DragEvent) {
-  event.preventDefault();
-  isDraggingOver.value = false;
-  const file = event.dataTransfer?.files?.[0];
-  if (file) {
-    emit('select-file', file);
-  }
-}
-
 function focus() {
   textareaRef.value?.focus();
 }
@@ -240,11 +236,7 @@ defineExpose({
 <template>
   <div
     class="message-input-area"
-    :class="{ 'is-dragging': isDraggingOver }"
     v-show="show"
-    @dragover="onDragOver"
-    @dragleave="onDragLeave"
-    @drop="onDrop"
   >
     <div v-if="replyingTo" class="reply-preview-bar">
       <div class="reply-preview-content">
@@ -262,6 +254,30 @@ defineExpose({
           <path d="M18 6 6 18M6 6l12 12" />
         </svg>
       </button>
+    </div>
+
+    <div v-if="pendingAttachments && pendingAttachments.length > 0" class="attachment-preview-strip" role="region" aria-label="فایل‌های آماده ارسال">
+      <div
+        v-for="item in pendingAttachments"
+        :key="item.id"
+        class="attachment-chip"
+      >
+        <img v-if="item.isImage && item.previewUrl" :src="item.previewUrl" class="attachment-thumb" :alt="item.file.name" />
+        <video v-else-if="item.isVideo && item.previewUrl" :src="item.previewUrl" class="attachment-thumb" muted playsinline></video>
+        <span v-else class="attachment-ext">{{ fileExtension(item.file.name) }}</span>
+        <div class="attachment-info">
+          <span class="attachment-name" dir="auto">{{ item.file.name }}</span>
+          <span class="attachment-size">{{ formatFileSize(item.file.size) }}</span>
+        </div>
+        <button
+          type="button"
+          class="attachment-remove"
+          @click="emit('remove-attachment', item.id)"
+          aria-label="حذف فایل"
+        >
+          ×
+        </button>
+      </div>
     </div>
 
     <div
@@ -382,6 +398,7 @@ defineExpose({
     <div v-else class="input-container">
       <input
         type="file"
+        multiple
         ref="fileInputRef"
         @change="onFileChange"
         style="display: none;"
@@ -409,11 +426,11 @@ defineExpose({
         dir="auto"
         aria-label="متن پیام"
         @paste="onPaste"
-        placeholder="پیام..."
+        :placeholder="hasAttachments ? 'توضیح (اختیاری)...' : 'پیام...'"
       ></textarea>
 
       <button
-        v-if="hasText"
+        v-if="canSend"
         type="button"
         style="direction: ltr;"
         class="icon-btn solid send-btn"

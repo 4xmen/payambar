@@ -282,7 +282,7 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 	// Get messages between the two users with file attachments in single query (fixes N+1)
 	rows, err := h.db.QueryContext(ctx, `
 		SELECT m.id, m.client_message_id, m.sender_id, m.receiver_id, m.content, m.encrypted, m.e2ee_v, m.alg, m.sender_device_id, m.key_id, m.iv, m.ciphertext, m.aad, m.eph_pub, m.e2ee_envelopes,
-		       m.status, m.created_at, m.delivered_at, m.read_at, m.reply_to_id, f.file_name, f.file_path, f.content_type
+		       m.status, m.created_at, m.delivered_at, m.read_at, m.reply_to_id, f.file_name, f.file_path, f.content_type, f.file_size
 		FROM messages m
 		LEFT JOIN files f ON f.message_id = m.id
 		WHERE (m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?)
@@ -302,10 +302,11 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 		msg := &models.Message{}
 		var (
 			fileName, filePath, fileType sql.NullString
+			fileSize                     sql.NullInt64
 			replyToID                    sql.NullInt64
 			e2eeFields                   e2eeScanFields
 		)
-		if err := rows.Scan(&msg.ID, &e2eeFields.clientMsgID, &msg.SenderID, &msg.ReceiverID, &msg.Content, &e2eeFields.encrypted, &e2eeFields.e2eeVersion, &e2eeFields.algorithm, &e2eeFields.senderDeviceID, &e2eeFields.keyID, &e2eeFields.iv, &e2eeFields.ciphertext, &e2eeFields.aad, &e2eeFields.ephPub, &e2eeFields.envs, &msg.Status, &msg.CreatedAt, &msg.DeliveredAt, &msg.ReadAt, &replyToID, &fileName, &filePath, &fileType); err != nil {
+		if err := rows.Scan(&msg.ID, &e2eeFields.clientMsgID, &msg.SenderID, &msg.ReceiverID, &msg.Content, &e2eeFields.encrypted, &e2eeFields.e2eeVersion, &e2eeFields.algorithm, &e2eeFields.senderDeviceID, &e2eeFields.keyID, &e2eeFields.iv, &e2eeFields.ciphertext, &e2eeFields.aad, &e2eeFields.ephPub, &e2eeFields.envs, &msg.Status, &msg.CreatedAt, &msg.DeliveredAt, &msg.ReadAt, &replyToID, &fileName, &filePath, &fileType, &fileSize); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to scan message")})
 			return
 		}
@@ -321,6 +322,10 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 			msg.FileURL = &fileURL
 			if fileType.Valid {
 				msg.FileType = &fileType.String
+			}
+			if fileSize.Valid && fileSize.Int64 > 0 {
+				v := fileSize.Int64
+				msg.FileSize = &v
 			}
 		}
 		messages = append(messages, msg)

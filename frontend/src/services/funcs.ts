@@ -266,6 +266,15 @@ export function fileExtension(name: string | null | undefined): string {
   return m ? m[1].toUpperCase() : 'FILE';
 }
 
+export function formatFileSize(bytes: number | null | undefined): string {
+  const size = Number(bytes);
+  if (!Number.isFinite(size) || size <= 0) return '';
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KB`;
+  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
 export function shouldShowMessageStatus(
   msg: Message | null | undefined,
   index: number,

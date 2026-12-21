@@ -26,6 +26,7 @@ const emit = defineEmits<{
   (e: 'pull-move', event: TouchEvent | MouseEvent): void;
   (e: 'pull-end'): void;
   (e: 'preview-image', url: string): void;
+  (e: 'cancel-upload', clientMessageId: string): void;
   (e: 'toggle-reaction', msg: Message, emoji: string): void;
 }>();
 
@@ -231,6 +232,7 @@ defineExpose({
         @open-menu="(anchor, m) => emit('open-message-menu', anchor, m)"
         @reply="(m) => emit('reply-message', m)"
         @preview-image="(url) => emit('preview-image', url)"
+        @cancel-upload="(cmid) => emit('cancel-upload', cmid)"
         @toggle-reaction="(m, emoji) => emit('toggle-reaction', m, emoji)"
         @jump-message="onJumpMessage"
       />

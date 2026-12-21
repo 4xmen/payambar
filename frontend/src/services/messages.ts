@@ -131,6 +131,7 @@ export function buildMessageRecord(data: any, content: string): Message {
     file_name: data.file_name,
     file_url: data.file_url,
     file_content_type: data.file_content_type,
+    file_size: data.file_size,
     encrypted: Boolean(data.encrypted),
     e2ee_v: data.e2ee_v,
     alg: data.alg,
@@ -158,6 +159,7 @@ export function mergeFileFields(existing: Message, data: any): Message {
     file_name: data.file_name || existing.file_name,
     file_url: data.file_url || existing.file_url,
     file_content_type: data.file_content_type || existing.file_content_type,
+    file_size: data.file_size || existing.file_size,
     reply_to_id: data.reply_to_id ? Number(data.reply_to_id) : undefined,
     reactions: Array.isArray(data.reactions) ? data.reactions : existing.reactions,
   };

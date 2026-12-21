@@ -43,6 +43,7 @@ type Message struct {
 	FileName           *string           `json:"file_name,omitempty"`
 	FileURL            *string           `json:"file_url,omitempty"`
 	FileType           *string           `json:"file_content_type,omitempty"`
+	FileSize           *int64            `json:"file_size,omitempty"`
 }
 
 type MessageReaction struct {

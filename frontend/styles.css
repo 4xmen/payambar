@@ -3696,6 +3696,193 @@ dialog.modal[open] .confirm-modal-card {
     -webkit-user-select: none;
 }
 
+.chat-panel {
+    position: relative;
+}
+
+.chat-drop-overlay {
+    position: absolute;
+    inset: 0.75rem;
+    z-index: 40;
+    background: var(--surface-glass-strong);
+    border: 2px dashed var(--ink);
+    border-radius: var(--radius-lg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.chat-drop-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.65rem;
+    color: var(--ink);
+    font-weight: 600;
+    font-size: var(--font-base);
+}
+
+.chat-drop-card .icon-svg {
+    width: 34px;
+    height: 34px;
+}
+
+.attachment-preview-strip {
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    padding: 0 0 0.5rem;
+}
+
+.attachment-chip {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 0.35rem 0.45rem;
+    max-width: 220px;
+    flex: none;
+    box-shadow: var(--shadow-xs);
+}
+
+.attachment-thumb {
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-xs);
+    object-fit: cover;
+    flex: none;
+}
+
+.attachment-ext {
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-muted);
+    color: var(--ink-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    flex: none;
+}
+
+.attachment-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.attachment-name {
+    font-size: var(--font-xs);
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.attachment-size {
+    font-size: 0.6875rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.attachment-remove {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: none;
+    background: var(--surface-muted);
+    color: var(--ink);
+    cursor: pointer;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    line-height: 1;
+}
+
+.media-message {
+    position: relative;
+}
+
+.media-message.is-uploading .message-image,
+.media-message.is-uploading .message-video {
+    opacity: 0.65;
+}
+
+.media-upload-overlay,
+.voice-upload-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 0.35rem;
+}
+
+.media-upload-overlay {
+    position: absolute;
+    left: 0.5rem;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    background: rgba(24, 24, 27, 0.78);
+    color: #ffffff;
+    border-radius: var(--radius-full);
+    padding: 0.25rem 0.5rem;
+}
+
+.media-upload-bar {
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.25);
+    overflow: hidden;
+}
+
+.voice-upload-row .media-upload-bar {
+    background: var(--border-strong);
+}
+
+.media-upload-fill {
+    height: 100%;
+    background: currentColor;
+    border-radius: 2px;
+    transition: width 0.15s ease;
+}
+
+.media-upload-pct {
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    min-width: 2.1rem;
+    text-align: center;
+}
+
+.media-upload-cancel,
+.file-upload-cancel {
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 0 0.2rem;
+}
+
+.file-card {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.file-card.is-uploading {
+    opacity: 0.85;
+}
+
 .voice-player.failed .vp-time {
     color: var(--danger);
 }

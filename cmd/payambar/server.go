@@ -140,7 +140,7 @@ func RunServer(cfg *config.Config) error {
 
 		// Version endpoint (public)
 		api.GET("/version", func(c *gin.Context) {
-			c.JSON(200, gin.H{"version": Version})
+			c.JSON(200, gin.H{"version": Version, "max_upload_size": cfg.MaxUploadSize})
 		})
 	}
 

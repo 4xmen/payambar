@@ -1,6 +1,7 @@
 import { reactive, ref } from 'vue';
-import type { MenuAnchor, Message, PullToRefreshState, VoicePreview } from '../types';
+import type { MenuAnchor, Message, PendingAttachment, PullToRefreshState, VoicePreview } from '../types';
 import { API_URL, authHeaders, handleUnauthorized } from '../services/api';
+import { formatFileSize } from '../services/funcs';
 import { useToast } from './useToast';
 import {
   buildOfflineFileMessage,
@@ -24,6 +25,9 @@ const replyingTo = ref<Message | null>(null);
 const hasMoreMessages = reactive<Record<number, boolean>>({});
 const messageText = ref<string>('');
 const uploadingFile = ref<boolean>(false);
+const pendingAttachments = ref<PendingAttachment[]>([]);
+const maxUploadSizeBytes = ref<number>(10 * 1024 * 1024);
+const activeUploadAborts = new Map<string, () => void>();
 const recordingVoice = ref<boolean>(false);
 const recordingPaused = ref<boolean>(false);
 const recordingElapsedSec = ref<number>(0);
@@ -176,6 +180,155 @@ export function useMessages() {
     return msg;
   }
 
+  function setMaxUploadSize(bytes: number) {
+    if (Number.isFinite(bytes) && bytes > 0) {
+      maxUploadSizeBytes.value = bytes;
+    }
+  }
+
+  function revokeObjectUrl(url: string) {
+    if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function stageAttachments(files: File[]) {
+    const toast = useToast();
+    for (const file of files) {
+      if (!file) continue;
+      if (file.size === 0) {
+        toast.showToast('فایل خالی قابل ارسال نیست', 'error');
+        continue;
+      }
+      if (file.size > maxUploadSizeBytes.value) {
+        toast.showToast(
+          `حجم «${file.name}» بیشتر از حد مجاز (${formatFileSize(maxUploadSizeBytes.value)}) است`,
+          'error',
+          4000
+        );
+        continue;
+      }
+      if (pendingAttachments.value.length >= 10) {
+        toast.showToast('حداکثر ۱۰ فایل هم‌زمان قابل انتخاب است', 'warning');
+        break;
+      }
+      const type = (file.type || '').toLowerCase();
+      const name = (file.name || '').toLowerCase();
+      const isImage = type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/.test(name);
+      const isVideo = type.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv)$/.test(name);
+      const previewUrl =
+        (isImage || isVideo) && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : '';
+      pendingAttachments.value.push({
+        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        previewUrl,
+        isImage,
+        isVideo,
+      });
+    }
+  }
+
+  function removePendingAttachment(id: string) {
+    const idx = pendingAttachments.value.findIndex((item) => item.id === id);
+    if (idx >= 0) {
+      revokeObjectUrl(pendingAttachments.value[idx].previewUrl);
+      pendingAttachments.value.splice(idx, 1);
+    }
+  }
+
+  function clearPendingAttachments() {
+    for (const item of pendingAttachments.value) {
+      revokeObjectUrl(item.previewUrl);
+    }
+    pendingAttachments.value = [];
+  }
+
+  function cancelUpload(clientMessageId: string) {
+    const abortFn = activeUploadAborts.get(clientMessageId);
+    if (abortFn) {
+      abortFn();
+    }
+  }
+
+  function sendUploadRequest(
+    token: string,
+    formData: FormData,
+    clientMessageId: string,
+    onProgress: (pct: number) => void
+  ): Promise<any> {
+    if (typeof XMLHttpRequest === 'undefined') {
+      return fetch(`${API_URL}/upload`, {
+        method: 'POST',
+        headers: authHeaders(token),
+        body: formData,
+      }).then(async (res) => {
+        if (!res.ok) {
+          if (res.status === 401) handleUnauthorized();
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || 'Upload failed');
+        }
+        return res.json();
+      });
+    }
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_URL}/upload`);
+      const headers = authHeaders(token);
+      Object.entries(headers).forEach(([k, v]) => {
+        xhr.setRequestHeader(k, v);
+      });
+
+      activeUploadAborts.set(clientMessageId, () => {
+        xhr.abort();
+      });
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        activeUploadAborts.delete(clientMessageId);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText || '{}'));
+          } catch {
+            resolve({});
+          }
+          return;
+        }
+        if (xhr.status === 401) {
+          handleUnauthorized();
+        }
+        let message = 'Upload failed';
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          if (parsed?.error) message = parsed.error;
+        } catch {
+        }
+        reject(new Error(message));
+      };
+
+      xhr.onerror = () => {
+        activeUploadAborts.delete(clientMessageId);
+        reject(new Error('Upload failed'));
+      };
+
+      xhr.onabort = () => {
+        activeUploadAborts.delete(clientMessageId);
+        const abortErr = new Error('Upload cancelled');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      };
+
+      xhr.send(formData);
+    });
+  }
+
   async function uploadFileMessage({
     token,
     receiverId,
@@ -195,32 +348,51 @@ export function useMessages() {
     voiceDurationSec?: number;
     onOptimisticAdded?: () => void;
   }): Promise<Message | null> {
-    uploadingFile.value = true;
-    const isAudio = file.type.startsWith('audio/') || file.name.startsWith('voice-');
-    let optimisticClientId = '';
-    let localPreviewUrl = '';
-    if (isAudio && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      optimisticClientId = `voice-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      localPreviewUrl = URL.createObjectURL(file);
-      if (!messages[receiverId]) {
-        messages[receiverId] = [];
-      }
-      messages[receiverId].push({
-        id: null,
-        client_message_id: optimisticClientId,
-        sender_id: myUserId,
-        receiver_id: receiverId,
-        content: `📎 ${file.name}`,
-        file_name: file.name,
-        file_url: localPreviewUrl,
-        file_content_type: file.type || 'audio/webm',
-        voice_duration: voiceDurationSec,
-        status: 'sending',
-        created_at: new Date().toISOString(),
-        ...(replyToId ? { reply_to_id: replyToId } : {}),
-      });
-      onOptimisticAdded?.();
+    if (file.size === 0) {
+      useToast().showToast('فایل خالی قابل ارسال نیست', 'error');
+      return null;
     }
+    if (file.size > maxUploadSizeBytes.value) {
+      useToast().showToast(
+        `حجم «${file.name}» بیشتر از حد مجاز (${formatFileSize(maxUploadSizeBytes.value)}) است`,
+        'error',
+        4000
+      );
+      return null;
+    }
+
+    uploadingFile.value = true;
+    const isPreviewable =
+      file.type.startsWith('audio/') ||
+      file.type.startsWith('image/') ||
+      file.type.startsWith('video/') ||
+      file.name.startsWith('voice-');
+    const optimisticClientId = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    let localPreviewUrl = '';
+    if (isPreviewable && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      localPreviewUrl = URL.createObjectURL(file);
+    }
+
+    if (!messages[receiverId]) {
+      messages[receiverId] = [];
+    }
+    messages[receiverId].push({
+      id: null,
+      client_message_id: optimisticClientId,
+      sender_id: myUserId,
+      receiver_id: receiverId,
+      content: `📎 ${file.name}`,
+      file_name: file.name,
+      file_url: localPreviewUrl || '#pending-upload',
+      file_content_type: file.type || 'application/octet-stream',
+      file_size: file.size,
+      upload_progress: 0,
+      voice_duration: voiceDurationSec,
+      status: 'sending',
+      created_at: new Date().toISOString(),
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
+    });
+    onOptimisticAdded?.();
 
     const formData = new FormData();
     formData.append('file', file);
@@ -230,27 +402,25 @@ export function useMessages() {
     }
 
     try {
-      const res = await fetch(`${API_URL}/upload`, {
-        method: 'POST',
-        headers: authHeaders(token),
-        body: formData,
-      });
-      if (!res.ok) {
-        if (res.status === 401) {
-          handleUnauthorized();
+      const data = await sendUploadRequest(token, formData, optimisticClientId, (pct) => {
+        const list = messages[receiverId];
+        const target = list?.find((m) => m.client_message_id === optimisticClientId);
+        if (target) {
+          target.upload_progress = pct;
         }
-        throw new Error('Upload failed');
-      }
-      const data = await res.json();
+      });
       const messageID = Number(data.message_id);
 
-      if (optimisticClientId && messages[receiverId]) {
-        const list = messages[receiverId];
+      const list = messages[receiverId];
+      if (list) {
         const optIdx = list.findIndex((m) => m.client_message_id === optimisticClientId);
         const wsIdx = list.findIndex((m) => Number(m.id) === messageID);
         if (wsIdx >= 0) {
           if (voiceDurationSec && !list[wsIdx].voice_duration) {
             list[wsIdx].voice_duration = voiceDurationSec;
+          }
+          if (!list[wsIdx].file_size && file.size > 0) {
+            list[wsIdx].file_size = Number(data.file_size) || file.size;
           }
           if (optIdx >= 0) {
             list.splice(optIdx, 1);
@@ -263,12 +433,14 @@ export function useMessages() {
             file_name: data.file_name,
             file_url: data.file_url,
             file_content_type: data.file_content_type || file.type || '',
+            file_size: Number(data.file_size) || file.size,
+            upload_progress: undefined,
             voice_duration: voiceDurationSec,
           };
         }
       }
 
-      if (!isWsOpen && !optimisticClientId) {
+      if (!isWsOpen && !messages[receiverId]?.some((m) => Number(m.id) === messageID)) {
         const createdAt = new Date().toISOString();
         const msg = buildOfflineFileMessage({
           messageId: messageID,
@@ -279,29 +451,29 @@ export function useMessages() {
           fileContentType: data.file_content_type || file.type || '',
           createdAt,
         });
+        msg.file_size = Number(data.file_size) || file.size;
         if (replyToId) msg.reply_to_id = replyToId;
         upsertOfflineFileMessage(messages, receiverId, msg);
         return msg;
       }
-      return optimisticClientId
-        ? messages[receiverId]?.find((m) => Number(m.id) === messageID) || null
-        : null;
-    } catch (err) {
-      if (optimisticClientId && messages[receiverId]) {
-        const list = messages[receiverId];
+      return messages[receiverId]?.find((m) => Number(m.id) === messageID) || null;
+    } catch (err: any) {
+      const list = messages[receiverId];
+      if (list) {
         const optIdx = list.findIndex((m) => m.client_message_id === optimisticClientId);
         if (optIdx >= 0) {
           list.splice(optIdx, 1);
         }
       }
-      console.error('File upload error:', err);
-      useToast().showToast('خطا در بارگذاری فایل', 'error');
+      if (err?.name !== 'AbortError') {
+        console.error('File upload error:', err);
+        const errMsg = err?.message && err.message !== 'Upload failed' ? err.message : 'خطا در بارگذاری فایل';
+        useToast().showToast(errMsg, 'error');
+      }
       return null;
     } finally {
-      if (localPreviewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-        URL.revokeObjectURL(localPreviewUrl);
-      }
-      uploadingFile.value = false;
+      revokeObjectUrl(localPreviewUrl);
+      uploadingFile.value = activeUploadAborts.size > 0;
     }
   }
 
@@ -692,6 +864,9 @@ export function useMessages() {
     });
     closeMessageContextMenu();
     cleanupVoiceRecorder();
+    clearPendingAttachments();
+    activeUploadAborts.forEach((abortFn) => abortFn());
+    activeUploadAborts.clear();
     replyingTo.value = null;
     messageText.value = '';
     loadingMessages.value = false;
@@ -708,6 +883,13 @@ export function useMessages() {
     hasMoreMessages,
     messageText,
     uploadingFile,
+    pendingAttachments,
+    maxUploadSizeBytes,
+    setMaxUploadSize,
+    stageAttachments,
+    removePendingAttachment,
+    clearPendingAttachments,
+    cancelUpload,
     recordingVoice,
     recordingPaused,
     recordingElapsedSec,

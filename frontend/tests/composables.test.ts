@@ -150,20 +150,38 @@ describe('Composables', () => {
       const createObjUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-voice');
       const revokeObjUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
       let optimisticSeen = false;
+      let progressSeen = 0;
 
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-        const list = msgs.getMessagesForUser(2);
-        optimisticSeen = list.length === 1 && list[0].status === 'sending' && list[0].file_url === 'blob:local-voice';
-        return new Response(
-          JSON.stringify({
+      class MockXHR {
+        upload: { onprogress: ((ev: ProgressEvent) => void) | null } = { onprogress: null };
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        status = 200;
+        responseText = '';
+        open() {}
+        setRequestHeader() {}
+        abort() {
+          this.onabort?.();
+        }
+        send() {
+          const list = msgs.getMessagesForUser(2);
+          optimisticSeen = list.length === 1 && list[0].status === 'sending' && list[0].file_url === 'blob:local-voice';
+          this.upload.onprogress?.({ lengthComputable: true, loaded: 5, total: 10 } as ProgressEvent);
+          progressSeen = msgs.getMessagesForUser(2)[0]?.upload_progress || 0;
+          this.responseText = JSON.stringify({
             message_id: 777,
             file_name: 'voice-1.webm',
             file_url: '/api/files/voice-1.webm',
             file_content_type: 'audio/webm',
-          }),
-          { status: 200 }
-        );
-      });
+            file_size: 5,
+          });
+          this.onload?.();
+        }
+      }
+
+      const origXHR = globalThis.XMLHttpRequest;
+      (globalThis as any).XMLHttpRequest = MockXHR;
 
       try {
         const file = new File(['audio'], 'voice-1.webm', { type: 'audio/webm' });
@@ -177,17 +195,33 @@ describe('Composables', () => {
         });
 
         expect(optimisticSeen).toBe(true);
+        expect(progressSeen).toBe(50);
         expect(result?.id).toBe(777);
         expect(result?.status).toBe('sent');
         expect(result?.file_url).toBe('/api/files/voice-1.webm');
         expect(result?.voice_duration).toBe(9);
         expect(revokeObjUrl).toHaveBeenCalledWith('blob:local-voice');
       } finally {
-        fetchSpy.mockRestore();
+        (globalThis as any).XMLHttpRequest = origXHR;
         createObjUrl.mockRestore();
         revokeObjUrl.mockRestore();
         msgs.clearAllMessages();
       }
+    });
+
+    it('validates max file size when staging attachments', () => {
+      const msgs = useMessages();
+      msgs.clearPendingAttachments();
+      msgs.setMaxUploadSize(10);
+
+      const small = new File(['12345'], 'ok.txt', { type: 'text/plain' });
+      const tooBig = new File(['123456789012345'], 'big.txt', { type: 'text/plain' });
+      msgs.stageAttachments([small, tooBig]);
+
+      expect(msgs.pendingAttachments.value).toHaveLength(1);
+      expect(msgs.pendingAttachments.value[0].file.name).toBe('ok.txt');
+      msgs.removePendingAttachment(msgs.pendingAttachments.value[0].id);
+      expect(msgs.pendingAttachments.value).toHaveLength(0);
     });
   });
 

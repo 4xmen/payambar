@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import type { Conversation, MenuAnchor, Message, PullToRefreshState, VoicePreview } from '../../types';
+import type { Conversation, MenuAnchor, Message, PendingAttachment, PullToRefreshState, VoicePreview } from '../../types';
 import ChatHeader from './ChatHeader.vue';
 import MessagesContainer from './MessagesContainer.vue';
 import MessageContextMenu from './MessageContextMenu.vue';
@@ -29,6 +29,7 @@ const props = defineProps<{
   recordingElapsedSec: number;
   recordingLevels?: number[];
   voicePreview?: VoicePreview | null;
+  pendingAttachments?: PendingAttachment[];
   maxVoiceSec?: number;
   uploadingFile: boolean;
   sendingVoice: boolean;
@@ -53,6 +54,8 @@ const emit = defineEmits<{
   (e: 'send-message'): void;
   (e: 'typing'): void;
   (e: 'select-file', file: File): void;
+  (e: 'remove-attachment', id: string): void;
+  (e: 'cancel-upload', clientMessageId: string): void;
   (e: 'toggle-voice', options?: { silentShort?: boolean }): void;
   (e: 'toggle-voice-pause'): void;
   (e: 'preview-voice'): void;
@@ -70,6 +73,46 @@ const inputAreaRef = ref<InstanceType<typeof MessageInputArea> | null>(null);
 const showScrollBottom = ref<boolean>(false);
 const unreadBelowCount = ref<number>(0);
 const previewImageUrl = ref<string | null>(null);
+const isDraggingFile = ref<boolean>(false);
+let dragDepth = 0;
+
+function hasDraggedFiles(event: DragEvent): boolean {
+  return Boolean(event.dataTransfer?.types?.includes('Files'));
+}
+
+function onPanelDragEnter(event: DragEvent) {
+  if (!props.currentConversationId || !hasDraggedFiles(event)) return;
+  event.preventDefault();
+  dragDepth += 1;
+  isDraggingFile.value = true;
+}
+
+function onPanelDragOver(event: DragEvent) {
+  if (!props.currentConversationId || !hasDraggedFiles(event)) return;
+  event.preventDefault();
+}
+
+function onPanelDragLeave(event: DragEvent) {
+  if (!props.currentConversationId || !isDraggingFile.value) return;
+  event.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) {
+    isDraggingFile.value = false;
+  }
+}
+
+function onPanelDrop(event: DragEvent) {
+  if (!props.currentConversationId) return;
+  event.preventDefault();
+  dragDepth = 0;
+  isDraggingFile.value = false;
+  const files = event.dataTransfer?.files;
+  if (files && files.length > 0) {
+    for (let i = 0; i < files.length; i++) {
+      emit('select-file', files[i]);
+    }
+  }
+}
 
 function closeImagePreview() {
   previewImageUrl.value = null;
@@ -171,7 +214,24 @@ defineExpose({
 </script>
 
 <template>
-  <div class="chat-panel" :class="{ 'mobile-hide': chatListOpen }">
+  <div
+    class="chat-panel"
+    :class="{ 'mobile-hide': chatListOpen, 'is-dragging-panel': isDraggingFile }"
+    @dragenter="onPanelDragEnter"
+    @dragover="onPanelDragOver"
+    @dragleave="onPanelDragLeave"
+    @drop="onPanelDrop"
+  >
+    <div v-if="isDraggingFile" class="chat-drop-overlay" aria-hidden="true">
+      <div class="chat-drop-card">
+        <svg class="icon-svg" viewBox="0 0 24 24">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        <span>فایل را برای ارسال اینجا رها کنید</span>
+      </div>
+    </div>
     <ChatHeader
       :conversation="conversation"
       :current-conversation-id="currentConversationId"
@@ -200,6 +260,7 @@ defineExpose({
       @pull-move="emit('pull-move', $event)"
       @pull-end="emit('pull-end')"
       @preview-image="(url) => previewImageUrl = url"
+      @cancel-upload="(cmid) => emit('cancel-upload', cmid)"
       @toggle-reaction="(m, emoji) => emit('toggle-reaction', m, emoji)"
     />
 
@@ -245,6 +306,7 @@ defineExpose({
       :recording-elapsed-sec="recordingElapsedSec"
       :recording-levels="recordingLevels"
       :voice-preview="voicePreview"
+      :pending-attachments="pendingAttachments"
       :max-voice-sec="maxVoiceSec"
       :uploading-file="uploadingFile"
       :sending-voice="sendingVoice"
@@ -252,6 +314,7 @@ defineExpose({
       @send="emit('send-message')"
       @typing="emit('typing')"
       @select-file="emit('select-file', $event)"
+      @remove-attachment="emit('remove-attachment', $event)"
       @toggle-voice="emit('toggle-voice', $event)"
       @toggle-voice-pause="emit('toggle-voice-pause')"
       @preview-voice="emit('preview-voice')"

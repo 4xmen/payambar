@@ -92,6 +92,7 @@ const {
   recordingLevels,
   voicePreview,
   uploadingFile,
+  pendingAttachments,
   sendingVoice,
   messageContextMenu,
   pullToRefresh,
@@ -133,6 +134,9 @@ async function fetchAppVersion() {
     if (res.ok) {
       const data = await res.json();
       appVersion.value = data.version || '';
+      if (data.max_upload_size) {
+        msgs.setMaxUploadSize(Number(data.max_upload_size));
+      }
     }
   } catch (e) {
     console.warn('Failed to fetch app version:', e);
@@ -154,7 +158,7 @@ async function onSelectConversation(conv: Conversation) {
       messageText.value = '';
     }
   }
-  if ((msgs.recordingVoice.value || msgs.voicePreview.value) && Number(prevUserId) !== Number(targetUserId)) {
+  if ((msgs.recordingVoice.value || msgs.voicePreview.value || msgs.pendingAttachments.value.length > 0) && Number(prevUserId) !== Number(targetUserId)) {
     if (msgs.recordingElapsedSec.value >= 2 || msgs.voicePreview.value) {
       const ok = await confirmModal({
         title: 'لغو پیام صوتی',
@@ -166,6 +170,7 @@ async function onSelectConversation(conv: Conversation) {
       if (!ok) return;
     }
     msgs.cleanupVoiceRecorder();
+    msgs.clearPendingAttachments();
   }
   msgs.clearReplyTarget();
   msgs.resetPullToRefresh();
@@ -215,19 +220,34 @@ async function onSelectConversation(conv: Conversation) {
 // Sending Messages
 async function onSendMessage() {
   const content = (messageText.value || '').trim();
-  if (!content || !currentConversationId.value || !userId.value || !token.value) {
+  const attachmentsToSend = [...msgs.pendingAttachments.value];
+  if ((!content && attachmentsToSend.length === 0) || !currentConversationId.value || !userId.value || !token.value) {
     return;
   }
-  if (!wsConnected.value) {
+  if (!wsConnected.value && content) {
     toast.showToast('اتصال برقرار نیست؛ امکان ارسال پیام وجود ندارد', 'warning');
     return;
   }
 
   const receiverId = Number(currentConversationId.value);
   firstUnreadMessageId.value = null;
-  const clientMessageId = nextClientId('client');
-  const replyToId = msgs.replyingTo.value?.id || undefined;
+  let replyToId = msgs.replyingTo.value?.id || undefined;
 
+  if (attachmentsToSend.length > 0) {
+    const files = attachmentsToSend.map((a) => a.file);
+    msgs.clearPendingAttachments();
+    if (!content) {
+      msgs.clearReplyTarget();
+    }
+    for (let i = 0; i < files.length; i++) {
+      await uploadImmediateFile(files[i], undefined, i === 0 && !content ? replyToId : undefined);
+    }
+    if (!content) {
+      return;
+    }
+  }
+
+  const clientMessageId = nextClientId('client');
   const optimistic = msgs.sendTextMessageOptimistic({
     myUserId: userId.value,
     receiverId,
@@ -278,11 +298,11 @@ function onTyping() {
   });
 }
 
-async function onSelectFile(file: File, voiceDurationSec?: number) {
+async function uploadImmediateFile(file: File, voiceDurationSec?: number, explicitReplyToId?: number) {
   if (!currentConversationId.value || !token.value || !userId.value) return;
   const receiverId = Number(currentConversationId.value);
   firstUnreadMessageId.value = null;
-  const replyToId = msgs.replyingTo.value?.id || undefined;
+  const replyToId = explicitReplyToId ?? (msgs.replyingTo.value?.id || undefined);
   const msg = await msgs.uploadFileMessage({
     token: token.value,
     receiverId,
@@ -305,13 +325,18 @@ async function onSelectFile(file: File, voiceDurationSec?: number) {
   convs.loadConversationsList(token.value, messages);
 }
 
+function onSelectFile(file: File) {
+  if (!currentConversationId.value) return;
+  msgs.stageAttachments([file]);
+}
+
 async function onToggleVoice(options?: { silentShort?: boolean }) {
   if (!currentConversationId.value || uploadingFile.value || sendingVoice.value) {
     return;
   }
   if (recordingVoice.value) {
     msgs.stopVoiceRecordingAndSend(async (file, durationSec) => {
-      await onSelectFile(file, durationSec);
+      await uploadImmediateFile(file, durationSec);
     }, options);
     return;
   }
@@ -323,7 +348,7 @@ async function onSendVoicePreview() {
     return;
   }
   await msgs.sendVoicePreview(async (file, durationSec) => {
-    await onSelectFile(file, durationSec);
+    await uploadImmediateFile(file, durationSec);
   });
 }
 
@@ -1025,6 +1050,7 @@ onBeforeUnmount(() => {
           :recording-elapsed-sec="recordingElapsedSec"
           :recording-levels="recordingLevels"
           :voice-preview="voicePreview"
+          :pending-attachments="pendingAttachments"
           :max-voice-sec="MAX_VOICE_SEC"
           :uploading-file="uploadingFile"
           :sending-voice="sendingVoice"
@@ -1045,6 +1071,8 @@ onBeforeUnmount(() => {
           @send-message="onSendMessage"
           @typing="onTyping"
           @select-file="onSelectFile"
+          @remove-attachment="msgs.removePendingAttachment"
+          @cancel-upload="msgs.cancelUpload"
           @toggle-voice="onToggleVoice"
           @toggle-voice-pause="msgs.toggleVoicePause"
           @preview-voice="msgs.stopVoiceRecordingToPreview"
