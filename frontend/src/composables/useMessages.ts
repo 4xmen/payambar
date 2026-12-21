@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue';
-import type { Message, PullToRefreshState } from '../types';
+import type { MenuAnchor, Message, PullToRefreshState } from '../types';
 import { API_URL, authHeaders, handleUnauthorized } from '../services/api';
 import { useToast } from './useToast';
 import {
@@ -412,11 +412,10 @@ export function useMessages() {
     updateMessageReactions(messages, messageId, data.reactions || []);
   }
 
-  function openMessageContextMenu(event: MouseEvent, msg: Message) {
-    const targetRect = (event.currentTarget as HTMLElement)?.getBoundingClientRect();
+  function openMessageContextMenu(anchor: MenuAnchor, msg: Message) {
     messageContextMenu.show = true;
-    messageContextMenu.x = targetRect ? targetRect.left : event.clientX || 0;
-    messageContextMenu.y = targetRect ? targetRect.bottom : event.clientY || 0;
+    messageContextMenu.x = anchor.x;
+    messageContextMenu.y = anchor.y;
     messageContextMenu.message = msg;
   }
 

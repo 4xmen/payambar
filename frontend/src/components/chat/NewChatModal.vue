@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { nextTick, ref, watch, onMounted } from 'vue';
+import { nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { SearchUser } from '../../types';
 import { API_URL, authHeaders } from '../../services/api';
-import { useDialog } from '../../composables/useDialog';
+import BaseDialog from '../ui/BaseDialog.vue';
 import UserSearchItem from './UserSearchItem.vue';
 
 const props = defineProps<{
@@ -15,32 +15,16 @@ const emit = defineEmits<{
   (e: 'select-user', user: SearchUser): void;
 }>();
 
-const dialogRef = ref<HTMLDialogElement | null>(null);
-const searchInputRef = ref<HTMLInputElement | null>(null);
-const searchQuery = ref<string>('');
-const searchResults = ref<any[]>([]);
-const searchLoading = ref<boolean>(false);
-const searchError = ref<string>('');
-let searchTimeout: any = null;
+const dialogRef = ref<InstanceType<typeof BaseDialog> | null>(null);
+const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputEl');
+const searchQuery = shallowRef<string>('');
+const searchResults = ref<SearchUser[]>([]);
+const searchLoading = shallowRef<boolean>(false);
+const searchError = shallowRef<string>('');
+let searchTimeout: ReturnType<typeof setTimeout> | null = null;
 
 const DEBOUNCE_MS = 350;
 const MIN_QUERY = 3;
-const {
-  isClosing,
-  openDialog,
-  closeDialog: closeModal,
-  onDialogPointerDown,
-  onDialogClick,
-} = useDialog(dialogRef, () => emit('close'));
-
-onMounted(() => {
-  if (props.isOpen) {
-    openDialog();
-    nextTick(() => {
-      searchInputRef.value?.focus();
-    });
-  }
-});
 
 watch(
   () => props.isOpen,
@@ -50,23 +34,16 @@ watch(
       searchResults.value = [];
       searchError.value = '';
       searchLoading.value = false;
-      openDialog();
       nextTick(() => {
         searchInputRef.value?.focus();
       });
-    } else {
-      if (searchTimeout) {
-        clearTimeout(searchTimeout);
-        searchTimeout = null;
-      }
-      closeModal();
+    } else if (searchTimeout) {
+      clearTimeout(searchTimeout);
+      searchTimeout = null;
     }
-  }
+  },
+  { immediate: true }
 );
-
-function handleNativeClose() {
-  emit('close');
-}
 
 function onInput() {
   const q = searchQuery.value.trim();
@@ -75,7 +52,7 @@ function onInput() {
     clearTimeout(searchTimeout);
     searchTimeout = null;
   }
-  if (!q || q.length < 3) {
+  if (!q || q.length < MIN_QUERY) {
     searchLoading.value = false;
     searchResults.value = [];
     return;
@@ -106,83 +83,69 @@ async function executeSearch(query: string) {
 }
 
 function selectSearchedUser(user: SearchUser) {
-  closeModal();
+  dialogRef.value?.close();
   emit('select-user', user);
 }
 </script>
 
 <template>
-  <dialog
+  <BaseDialog
     id="new-chat-modal"
     ref="dialogRef"
-    closedby="any"
-    :class="['modal', { 'modal-closing': isClosing }]"
-    aria-labelledby="new-chat-title"
-    @cancel.prevent="closeModal"
-    @close="handleNativeClose"
-    @pointerdown="onDialogPointerDown"
-    @click="onDialogClick($event, closeModal)"
+    :is-open="isOpen"
+    title="گفتگوی جدید"
+    title-id="new-chat-title"
+    @close="emit('close')"
   >
-    <div class="modal-content" tabindex="-1" autofocus>
-      <header class="modal-header">
-        <h3 id="new-chat-title">گفتگوی جدید</h3>
-        <button type="button" class="close-btn" aria-label="بستن" @click="closeModal">
-          <svg class="icon-svg" viewBox="0 0 24 24">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
-        </button>
-      </header>
-
-      <div class="search-user-container">
-        <div class="search-input-wrapper">
-          <svg class="search-icon" viewBox="0 0 24 24">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input
-            type="search"
-            ref="searchInputRef"
-            class="search-user-input"
-            v-model="searchQuery"
-            @input="onInput"
-            aria-label="جستجوی کاربر"
-            placeholder="جستجوی نام کاربری..."
-            autocomplete="off"
-            spellcheck="false"
-            autofocus
-          />
-        </div>
+    <div class="search-user-container">
+      <div class="search-input-wrapper">
+        <svg class="search-icon" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input
+          type="search"
+          ref="searchInputEl"
+          class="search-user-input"
+          v-model="searchQuery"
+          @input="onInput"
+          aria-label="جستجوی کاربر"
+          placeholder="جستجوی نام کاربری..."
+          autocomplete="off"
+          spellcheck="false"
+          autofocus
+        />
       </div>
-
-      <ul class="users-list" role="list">
-        <li v-if="searchQuery.trim().length < MIN_QUERY" class="search-hint">
-          <span class="hint-icon" aria-hidden="true">🔍</span>
-          <span>{{ searchQuery.trim() ? 'چند حرف دیگر وارد کنید' : 'حداقل ۳ حرف از نام کاربری را وارد کنید' }}</span>
-        </li>
-        <li v-else-if="searchLoading" class="searching" role="status">
-          <span class="inline-spinner" aria-hidden="true"></span>
-          <span>در حال جستجو...</span>
-        </li>
-        <li v-else-if="searchError" class="empty" role="alert">
-          <span>{{ searchError }}</span>
-          <button type="button" class="btn-secondary retry-btn" @click="executeSearch(searchQuery.trim())">تلاش مجدد</button>
-        </li>
-        <li v-else-if="searchResults.length === 0" class="empty">
-          <span class="hint-icon" aria-hidden="true">🕵️</span>
-          <span>کاربری با این نام یافت نشد</span>
-        </li>
-        <li
-          v-else
-          v-for="user in searchResults"
-          :key="user.id"
-          class="user-list-item"
-        >
-          <UserSearchItem
-            :user="user"
-            @select="selectSearchedUser"
-          />
-        </li>
-      </ul>
     </div>
-  </dialog>
+
+    <ul class="users-list" role="list">
+      <li v-if="searchQuery.trim().length < MIN_QUERY" class="search-hint">
+        <span class="hint-icon" aria-hidden="true">🔍</span>
+        <span>{{ searchQuery.trim() ? 'چند حرف دیگر وارد کنید' : 'حداقل ۳ حرف از نام کاربری را وارد کنید' }}</span>
+      </li>
+      <li v-else-if="searchLoading" class="searching" role="status">
+        <span class="inline-spinner" aria-hidden="true"></span>
+        <span>در حال جستجو...</span>
+      </li>
+      <li v-else-if="searchError" class="empty" role="alert">
+        <span>{{ searchError }}</span>
+        <button type="button" class="btn-secondary retry-btn" @click="executeSearch(searchQuery.trim())">تلاش مجدد</button>
+      </li>
+      <li v-else-if="searchResults.length === 0" class="empty">
+        <span class="hint-icon" aria-hidden="true">🕵️</span>
+        <span>کاربری با این نام یافت نشد</span>
+      </li>
+      <li
+        v-else
+        v-for="user in searchResults"
+        :key="user.id"
+        class="user-list-item"
+      >
+        <UserSearchItem
+          :user="user"
+          @select="selectSearchedUser"
+        />
+      </li>
+    </ul>
+  </BaseDialog>
 </template>

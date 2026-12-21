@@ -133,6 +133,11 @@ export interface WebRTCConfig {
   iceServers: RTCIceServer[];
 }
 
+export interface MenuAnchor {
+  x: number;
+  y: number;
+}
+
 export interface ContextMenuState {
   show: boolean;
   x: number;

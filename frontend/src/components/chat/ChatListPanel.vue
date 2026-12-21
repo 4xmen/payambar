@@ -49,7 +49,6 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
 
 <template>
   <div class="chat-list-panel" :class="{ 'mobile-show': chatListOpen }">
-    <!-- User Profile Section -->
     <UserProfileBar
       :avatar-url="avatarUrl"
       :username="username"
@@ -58,7 +57,6 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       @open-profile="emit('open-profile')"
     />
 
-    <!-- Conversation Search Bar -->
     <div class="chat-search-container">
       <div class="chat-search-wrapper">
         <svg
@@ -74,6 +72,7 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
           class="chat-search-input"
           placeholder="جستجوی گفتگوها..."
           aria-label="جستجوی گفتگوها"
+          @keydown.esc="searchQuery = ''"
         />
         <button
           v-if="searchQuery"
@@ -90,7 +89,6 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       </div>
     </div>
 
-    <!-- Conversations List -->
     <div
       ref="conversationsListRef"
       class="conversations-list"
@@ -128,6 +126,7 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
         </div>
         <div v-else class="refresh-hint">برای به‌روزرسانی به پایین بکشید</div>
       </div>
+
       <div v-if="loadingConversations && filteredConversations.length === 0" class="conversation-skeleton-list">
         <div
           v-for="n in 6"
@@ -135,14 +134,31 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
           class="conversation-item skeleton"
         >
           <div class="conversation-avatar skeleton-avatar"></div>
-          <div class="conversation-info">
+          <div class="conversation-main">
             <div class="skeleton-line skeleton-name"></div>
+            <div class="skeleton-line skeleton-preview"></div>
           </div>
         </div>
       </div>
 
-      <div v-else-if="filteredConversations.length === 0" class="empty-state">
-        {{ searchQuery ? 'گفتگویی یافت نشد' : 'هنوز گفتگویی ندارید' }}
+      <div v-else-if="filteredConversations.length === 0" class="empty-state empty-conversations">
+        <span>{{ searchQuery ? 'گفتگویی یافت نشد' : 'هنوز گفتگویی ندارید' }}</span>
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="btn-secondary empty-action-btn"
+          @click="searchQuery = ''"
+        >
+          پاک کردن جستجو
+        </button>
+        <button
+          v-else
+          type="button"
+          class="btn-primary empty-action-btn"
+          @click="emit('open-new-chat')"
+        >
+          شروع گفتگوی جدید
+        </button>
       </div>
 
       <ConversationItem
@@ -157,7 +173,6 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       />
     </div>
 
-    <!-- Floating Action Button -->
     <button
       type="button"
       class="fab-new-chat"
@@ -180,7 +195,6 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       </svg>
     </button>
 
-    <!-- Conversation Menu -->
     <ConversationContextMenu
       :show="conversationMenu.show"
       :x="conversationMenu.x"
@@ -191,7 +205,6 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       @close="emit('close-conversation-menu')"
     />
 
-    <!-- New Chat Modal -->
     <NewChatModal
       :is-open="showNewChatModal"
       :token="token"

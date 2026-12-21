@@ -1,38 +1,36 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import type { Message } from '../../types';
-import VoicePlayer from './VoicePlayer.vue';
+import { computed } from 'vue';
+import type { MenuAnchor, Message } from '../../types';
+import { useLongPress } from '../../composables/useLongPress';
+import MessageMedia from './MessageMedia.vue';
 import {
-  fileExtension,
   isEmojiOnly,
   linkifyText,
   formatTime,
   getReplyPreviewText,
-  isAudioMessage,
-  isImageMessage,
-  isVideoMessage,
   shouldShowMessageStatus,
 } from '../../services/funcs';
-
-const imageLoaded = ref(false);
-const imageFailed = ref(false);
 
 const props = defineProps<{
   message: Message;
   index: number;
   allMessages: Message[];
   myUserId: number | null;
+  peerName?: string;
   isLive?: boolean;
   groupedWithPrev?: boolean;
   groupedWithNext?: boolean;
 }>();
 
 const emit = defineEmits<{
-  (e: 'open-menu', event: MouseEvent, msg: Message): void;
+  (e: 'open-menu', anchor: MenuAnchor, msg: Message): void;
   (e: 'preview-image', url: string): void;
   (e: 'toggle-reaction', msg: Message, emoji: string): void;
   (e: 'jump-message', messageId: number): void;
+  (e: 'reply', msg: Message): void;
 }>();
+
+const longPress = useLongPress((anchor) => emit('open-menu', anchor, props.message));
 
 const replyTarget = computed<Message | undefined>(() => {
   if (!props.message.reply_to_id) return undefined;
@@ -43,13 +41,39 @@ const replyTarget = computed<Message | undefined>(() => {
 
 const replyAuthor = computed(() => {
   if (!replyTarget.value) return 'پیام';
-  return Number(replyTarget.value.sender_id) === Number(props.myUserId) ? 'شما' : 'مخاطب';
+  return Number(replyTarget.value.sender_id) === Number(props.myUserId)
+    ? 'شما'
+    : props.peerName || 'مخاطب';
 });
 
 const replyPreview = computed(() => {
   if (!replyTarget.value) return 'پیام در دسترس نیست';
   return getReplyPreviewText(replyTarget.value);
 });
+
+const showStatus = computed(() =>
+  shouldShowMessageStatus(props.message, props.index, props.allMessages, props.myUserId)
+);
+
+const showFooter = computed(() => !props.groupedWithNext || showStatus.value);
+
+const statusTitle = computed(() => {
+  if (props.message.id == null || props.message.status === 'sending') return 'در حال ارسال...';
+  if (props.message.status === 'read') return 'خوانده شد';
+  if (props.message.status === 'delivered') return 'تحویل داده شد';
+  return 'ارسال شد';
+});
+
+function openMenuAtPointer(event: MouseEvent) {
+  emit('open-menu', { x: event.clientX, y: event.clientY }, props.message);
+}
+
+function openMenuAtButton(event: MouseEvent) {
+  const target = event.currentTarget;
+  const rect = target instanceof HTMLElement ? target.getBoundingClientRect() : null;
+  const anchor = rect ? { x: rect.left, y: rect.bottom } : { x: event.clientX, y: event.clientY };
+  emit('open-menu', anchor, props.message);
+}
 </script>
 
 <template>
@@ -66,85 +90,75 @@ const replyPreview = computed(() => {
       },
     ]"
   >
-    <div
-      class="message-bubble"
-      :class="{ 'media-bubble': message.file_url }"
-      @contextmenu.prevent="emit('open-menu', $event, message)"
-    >
-      <button
-        v-if="message.reply_to_id"
-        type="button"
-        class="reply-quote"
-        @click.stop="replyTarget && emit('jump-message', Number(message.reply_to_id))"
+    <div class="message-row">
+      <div
+        class="message-bubble"
+        :class="{ 'media-bubble': message.file_url }"
+        @contextmenu.prevent="openMenuAtPointer"
+        @touchstart.passive="longPress.onTouchStart"
+        @touchmove.passive="longPress.onTouchMove"
+        @touchend="longPress.cancel"
+        @touchcancel="longPress.cancel"
       >
-        <span class="reply-quote-label">{{ replyAuthor }}</span>
-        <span class="reply-quote-text">{{ replyPreview }}</span>
-      </button>
-      <template v-if="message.file_url">
-        <!-- Image -->
-        <template v-if="isImageMessage(message)">
-          <div class="media-message image-message">
-            <button
-              type="button"
-              class="message-image-btn"
-              @click="message.file_url && emit('preview-image', message.file_url)"
-              aria-label="مشاهده تصویر"
-            >
-              <span v-if="imageFailed" class="image-fallback">تصویر بارگذاری نشد</span>
-              <img
-                v-else
-                :src="message.file_url"
-                class="message-image"
-                :class="{ loaded: imageLoaded }"
-                @load="imageLoaded = true"
-                @error="imageFailed = true"
-                :alt="message.file_name || 'image'"
-                loading="lazy"
-              />
-            </button>
-          </div>
-        </template>
-
-        <!-- Video -->
-        <template v-else-if="isVideoMessage(message)">
-          <div class="media-message video-message">
-            <video :src="message.file_url" class="message-video" controls preload="metadata"></video>
-          </div>
-        </template>
-
-        <!-- Audio -->
-        <template v-else-if="isAudioMessage(message)">
-          <div class="voice-message">
-            <VoicePlayer :src="message.file_url" />
-          </div>
-        </template>
-
-        <!-- Generic File -->
-        <template v-else>
-          <a :href="message.file_url" target="_blank" rel="noopener" class="file-link" download>
-            <span class="file-ext" aria-hidden="true">{{ fileExtension(message.file_name) }}</span>
-            <span class="file-meta">
-              <span class="file-name" dir="auto">{{ message.file_name || 'فایل' }}</span>
-              <span class="file-action">دانلود</span>
-            </span>
-          </a>
-        </template>
-      </template>
-
-      <!-- Text -->
-      <template v-else>
-        <template v-for="(seg, i) in linkifyText(message.content)" :key="i"
-          ><a
-            v-if="seg.href"
-            :href="seg.href"
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            class="message-link"
-            @click.stop
-            >{{ seg.text }}</a
-          ><template v-else>{{ seg.text }}</template></template
+        <button
+          v-if="message.reply_to_id"
+          type="button"
+          class="reply-quote"
+          @click.stop="replyTarget && emit('jump-message', Number(message.reply_to_id))"
         >
-      </template>
+          <span class="reply-quote-label">{{ replyAuthor }}</span>
+          <span class="reply-quote-text">{{ replyPreview }}</span>
+        </button>
+
+        <MessageMedia
+          v-if="message.file_url"
+          :message="message"
+          @preview-image="emit('preview-image', $event)"
+        />
+
+        <template v-else>
+          <template v-for="(seg, i) in linkifyText(message.content)" :key="i"
+            ><a
+              v-if="seg.href"
+              :href="seg.href"
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              class="message-link"
+              @click.stop
+              >{{ seg.text }}</a
+            ><template v-else>{{ seg.text }}</template></template
+          >
+        </template>
+      </div>
+
+      <div class="message-actions">
+        <button
+          v-if="message.id != null"
+          type="button"
+          class="message-action-btn message-reply-btn"
+          @click.stop="emit('reply', message)"
+          aria-label="پاسخ به پیام"
+          title="پاسخ به پیام"
+        >
+          <svg class="icon-svg" viewBox="0 0 24 24">
+            <polyline points="9 17 4 12 9 7" />
+            <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="message-action-btn message-menu-btn"
+          @click.stop="openMenuAtButton"
+          aria-label="گزینه‌های پیام"
+          title="گزینه‌های پیام"
+        >
+          <svg class="icon-svg" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="1" />
+            <circle cx="19" cy="12" r="1" />
+            <circle cx="5" cy="12" r="1" />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div v-if="message.reactions && message.reactions.length" class="message-reactions">
@@ -162,13 +176,13 @@ const replyPreview = computed(() => {
       </button>
     </div>
 
-    <div class="message-footer">
+    <div v-if="showFooter" class="message-footer">
       <div class="message-meta">
         <span
-          v-if="shouldShowMessageStatus(message, index, allMessages, myUserId)"
+          v-if="showStatus"
           class="message-status"
           :class="'status-' + (message.id == null ? 'sending' : message.status)"
-          :title="message.id == null || message.status === 'sending' ? 'در حال ارسال...' : message.status === 'read' ? 'خوانده شد' : message.status === 'delivered' ? 'تحویل داده شد' : 'ارسال شد'"
+          :title="statusTitle"
         >
           <svg v-if="message.id == null || message.status === 'sending'" class="icon-svg" viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="10" />
@@ -184,19 +198,6 @@ const replyPreview = computed(() => {
         </span>
         <span class="message-time">{{ formatTime(message.created_at) }}</span>
       </div>
-
-      <button
-        type="button"
-        class="message-menu-btn"
-        @click.stop="emit('open-menu', $event, message)"
-        aria-label="گزینه‌های پیام"
-      >
-        <svg class="icon-svg" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="1" />
-          <circle cx="19" cy="12" r="1" />
-          <circle cx="5" cy="12" r="1" />
-        </svg>
-      </button>
     </div>
   </div>
 </template>

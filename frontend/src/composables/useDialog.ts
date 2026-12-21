@@ -56,10 +56,7 @@ function isPointerOutsideDialogContent(dialog: HTMLDialogElement, event: MouseEv
   );
 }
 
-export function useDialog(
-  dialogRef: Ref<HTMLDialogElement | null>,
-  onFallbackClose?: () => void
-) {
+export function useDialog(dialogRef: Ref<HTMLDialogElement | null>) {
   const isClosing = shallowRef(false);
   let closeTimer: ReturnType<typeof setTimeout> | null = null;
   let pressedOnBackdrop = false;
@@ -100,23 +97,22 @@ export function useDialog(
 
   function closeDialog() {
     const el = dialogRef.value;
-    if (el?.open || el?.hasAttribute('open')) {
-      if (canTransitionTopLayer()) {
-        if (typeof el.close === 'function') {
-          el.close();
-        } else {
-          el.removeAttribute('open');
-        }
-        return;
-      }
-      if (isClosing.value) return;
-      isClosing.value = true;
-      closeTimer = setTimeout(() => {
-        finishClose();
-      }, 210);
-    } else {
-      onFallbackClose?.();
+    if (!el || (!el.open && !el.hasAttribute('open'))) {
+      return;
     }
+    if (canTransitionTopLayer()) {
+      if (typeof el.close === 'function') {
+        el.close();
+      } else {
+        el.removeAttribute('open');
+      }
+      return;
+    }
+    if (isClosing.value) return;
+    isClosing.value = true;
+    closeTimer = setTimeout(() => {
+      finishClose();
+    }, 210);
   }
 
   function onDialogPointerDown(event: PointerEvent) {

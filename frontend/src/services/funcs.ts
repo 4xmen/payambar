@@ -117,6 +117,15 @@ export function formatTime(value: string | null | undefined): string {
   }
 }
 
+export function formatConversationTime(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (isNaN(date.getTime())) return '';
+  const diffDays = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86400000);
+  if (diffDays === 0) return formatTime(value);
+  return formatDayLabel(value);
+}
+
 export function formatRecordingDuration(seconds: number | string): string {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
   const mins = Math.floor(total / 60).toString().padStart(2, '0');

@@ -758,5 +758,65 @@ describe('Component Unit Tests', () => {
       await wrapper.find('.context-menu-item.reply').trigger('click');
       expect(wrapper.emitted('reply')?.[0]).toEqual([baseMsg]);
     });
+
+    it('uses peerName in reply quote and emits quick reply action', async () => {
+      const peerMsg: Message = {
+        id: 1,
+        sender_id: 2,
+        receiver_id: 1,
+        content: 'پیام مخاطب',
+        status: 'read',
+        created_at: '2026-02-23T10:00:00Z',
+      };
+      const myReply: Message = {
+        id: 2,
+        sender_id: 1,
+        receiver_id: 2,
+        content: 'پاسخ',
+        status: 'read',
+        created_at: '2026-02-23T10:01:00Z',
+        reply_to_id: 1,
+      };
+      const wrapper = mount(MessageItem, {
+        props: {
+          message: myReply,
+          index: 1,
+          allMessages: [peerMsg, myReply],
+          myUserId: 1,
+          peerName: 'مریم',
+        },
+      });
+
+      expect(wrapper.find('.reply-quote-label').text()).toBe('مریم');
+      await wrapper.find('.message-reply-btn').trigger('click');
+      expect(wrapper.emitted('reply')?.[0]).toEqual([myReply]);
+    });
+
+    it('clears search on Escape and emits open-new-chat from empty ChatListPanel state', async () => {
+      const wrapper = mount(ChatListPanel, {
+        props: {
+          chatListOpen: true,
+          avatarUrl: null,
+          username: 'sadegh',
+          displayName: 'صادق',
+          statusText: 'آنلاین',
+          loadingConversations: false,
+          filteredConversations: [],
+          currentConversationId: null,
+          conversationMenu: { show: false, x: 0, y: 0, conversation: null },
+          showNewChatModal: false,
+          token: 't',
+          searchQuery: 'ali',
+        },
+      });
+
+      const searchInput = wrapper.find('.chat-search-input');
+      await searchInput.trigger('keydown.esc');
+      expect(wrapper.emitted('update:searchQuery')?.[0]).toEqual(['']);
+
+      await wrapper.setProps({ searchQuery: '' });
+      await wrapper.find('.empty-action-btn').trigger('click');
+      expect(wrapper.emitted('open-new-chat')).toBeTruthy();
+    });
   });
 });

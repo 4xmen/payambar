@@ -69,8 +69,6 @@ function onAuthSuccess() {
       </div>
     </div>
 
-    <transition name="modal-fade">
-      <RulesModal v-if="showRulesModal" @close="showRulesModal = false" />
-    </transition>
+    <RulesModal :is-open="showRulesModal" @close="showRulesModal = false" />
   </div>
 </template>

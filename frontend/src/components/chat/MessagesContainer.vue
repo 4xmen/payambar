@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import type { Message, PullToRefreshState } from '../../types';
+import type { MenuAnchor, Message, PullToRefreshState } from '../../types';
 import MessageItem from './MessageItem.vue';
 import { dayKey, formatDayLabel } from '../../services/funcs';
 
@@ -11,13 +11,15 @@ const props = defineProps<{
   hasMore: boolean;
   messages: Message[];
   myUserId: number | null;
+  peerName?: string;
   pullToRefresh: PullToRefreshState;
   firstUnreadMessageId?: number | null;
 }>();
 
 const emit = defineEmits<{
   (e: 'load-older'): void;
-  (e: 'open-message-menu', event: MouseEvent, msg: Message): void;
+  (e: 'open-message-menu', anchor: MenuAnchor, msg: Message): void;
+  (e: 'reply-message', msg: Message): void;
   (e: 'refresh'): void;
   (e: 'scroll', event: Event): void;
   (e: 'pull-start', event: TouchEvent | MouseEvent): void;
@@ -195,13 +197,14 @@ defineExpose({
       <div v-if="loadingOlderMessages" class="loading-older">
         در حال بارگذاری پیام‌های قدیمی‌تر...
       </div>
-      <div
+      <button
         v-if="hasMore && !loadingOlderMessages"
+        type="button"
         class="load-more-hint"
         @click="emit('load-older')"
       >
-        برای مشاهده پیام‌های پیشین به بالا بروید
-      </div>
+        نمایش پیام‌های پیشین
+      </button>
       <template
         v-for="(msg, index) in messages"
         :key="msg.client_message_id || msg.id || index"
@@ -221,10 +224,12 @@ defineExpose({
         :index="index"
         :all-messages="messages"
         :my-user-id="myUserId"
+        :peer-name="peerName"
         :is-live="isLiveMessage(msg)"
         :grouped-with-prev="!showDaySeparator(index) && sameGroup(messages[index - 1], msg)"
         :grouped-with-next="index + 1 < messages.length && !showDaySeparator(index + 1) && sameGroup(msg, messages[index + 1])"
-        @open-menu="(ev, m) => emit('open-message-menu', ev, m)"
+        @open-menu="(anchor, m) => emit('open-message-menu', anchor, m)"
+        @reply="(m) => emit('reply-message', m)"
         @preview-image="(url) => emit('preview-image', url)"
         @toggle-reaction="(m, emoji) => emit('toggle-reaction', m, emoji)"
         @jump-message="onJumpMessage"
@@ -233,9 +238,8 @@ defineExpose({
     </div>
   </div>
 
-  <!-- Pull to refresh indicator -->
   <div
-    v-if="currentConversationId"
+    v-if="currentConversationId && (pullToRefresh.pulling || pullToRefresh.refreshing)"
     class="pull-to-refresh-indicator"
     :class="{
       visible: (pullToRefresh.pulling && pullToRefresh.currentY > 12) || pullToRefresh.refreshing,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import type { Conversation, Message, PullToRefreshState } from '../../types';
+import type { Conversation, MenuAnchor, Message, PullToRefreshState } from '../../types';
 import ChatHeader from './ChatHeader.vue';
 import MessagesContainer from './MessagesContainer.vue';
 import MessageContextMenu from './MessageContextMenu.vue';
@@ -39,7 +39,7 @@ const emit = defineEmits<{
   (e: 'start-call'): void;
   (e: 'start-video-call'): void;
   (e: 'load-older'): void;
-  (e: 'open-message-menu', event: MouseEvent, msg: Message): void;
+  (e: 'open-message-menu', anchor: MenuAnchor, msg: Message): void;
   (e: 'close-message-menu'): void;
   (e: 'copy-message', msg: Message): void;
   (e: 'delete-message', msg: Message): void;
@@ -182,10 +182,12 @@ defineExpose({
       :has-more="hasMore"
       :messages="messages"
       :my-user-id="myUserId"
+      :peer-name="conversation?.display_name || conversation?.username || ''"
       :pull-to-refresh="pullToRefresh"
       :first-unread-message-id="firstUnreadMessageId"
       @load-older="emit('load-older')"
-      @open-message-menu="(ev, m) => emit('open-message-menu', ev, m)"
+      @open-message-menu="(anchor, m) => emit('open-message-menu', anchor, m)"
+      @reply-message="(m) => emit('reply-message', m)"
       @scroll="handleMessagesScroll"
       @pull-start="emit('pull-start', $event)"
       @pull-move="emit('pull-move', $event)"

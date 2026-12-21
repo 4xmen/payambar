@@ -266,3 +266,14 @@ describe('updateMessageStatus monotonic', () => {
     updateMessageStatus({ 1: [{ id: 6, status: 'sent' }] } as any, 6, 'delivered');
   });
 });
+
+describe('formatConversationTime', () => {
+  it('shows HH:MM for today and دیروز for yesterday', () => {
+    const now = new Date();
+    const todayIso = now.toISOString();
+    expect(PayambarFuncs.formatConversationTime(todayIso)).toBe(PayambarFuncs.formatTime(todayIso));
+
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0);
+    expect(PayambarFuncs.formatConversationTime(yesterday.toISOString())).toBe('دیروز');
+  });
+});

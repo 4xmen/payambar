@@ -57,8 +57,8 @@ export async function acquireCallMedia(
 
 function getErrorName(err: unknown): string | undefined {
   if (err instanceof Error) return err.name;
-  if (err && typeof err === 'object' && 'name' in err) {
-    return String((err as { name: unknown }).name);
+  if (typeof err === 'object' && err !== null && 'name' in err && typeof err.name === 'string') {
+    return err.name;
   }
   return undefined;
 }
@@ -82,14 +82,17 @@ function findVideoSender(pc: RTCPeerConnection): RTCRtpSender | undefined {
   return undefined;
 }
 
-async function tryGetVideoStream(constraints: MediaTrackConstraints): Promise<MediaStream | null> {
+async function tryGetVideoStream(
+  constraints: MediaTrackConstraints,
+  allowBusyRetry = false
+): Promise<MediaStream | null> {
   try {
     return await navigator.mediaDevices.getUserMedia({ video: constraints });
   } catch (err) {
     if (isPermissionError(err)) {
       throw err;
     }
-    if (isCameraBusyError(err)) {
+    if (allowBusyRetry && isCameraBusyError(err)) {
       await new Promise((resolve) => setTimeout(resolve, 150));
       try {
         return await navigator.mediaDevices.getUserMedia({ video: constraints });
@@ -158,31 +161,35 @@ async function acquireSwitchedVideoTrack(
   currentFacing: CameraFacingMode,
   oldDeviceId?: string
 ): Promise<MediaStreamTrack | null> {
-  const exactStream =
-    (await tryGetVideoStream(buildVideoConstraints({ exact: nextMode }))) ??
-    (await tryGetVideoStream({ facingMode: { exact: nextMode } }));
-  const exactTrack = takeFirstVideoTrack(exactStream);
-  if (exactTrack) {
-    return exactTrack;
+  const primaryTrack = takeFirstVideoTrack(
+    await tryGetVideoStream(buildVideoConstraints({ exact: nextMode }), true)
+  );
+  if (primaryTrack) {
+    return primaryTrack;
   }
 
+  const fallbacks: MediaTrackConstraints[] = [{ facingMode: { exact: nextMode } }];
   const altDeviceId = await findAlternativeCameraDeviceId(nextMode, oldDeviceId);
   if (altDeviceId) {
-    const byIdStream =
-      (await tryGetVideoStream({
+    fallbacks.push(
+      {
         deviceId: { exact: altDeviceId },
         width: { ideal: 1280 },
         height: { ideal: 720 },
         frameRate: { ideal: 30 },
-      })) ?? (await tryGetVideoStream({ deviceId: { exact: altDeviceId } }));
-    const byIdTrack = takeFirstVideoTrack(byIdStream);
-    if (byIdTrack) {
-      return byIdTrack;
+      },
+      { deviceId: { exact: altDeviceId } }
+    );
+  }
+
+  for (const constraints of fallbacks) {
+    const track = takeFirstVideoTrack(await tryGetVideoStream(constraints));
+    if (track) {
+      return track;
     }
   }
 
-  const idealStream = await tryGetVideoStream(buildVideoConstraints(nextMode));
-  const idealTrack = takeFirstVideoTrack(idealStream);
+  const idealTrack = takeFirstVideoTrack(await tryGetVideoStream(buildVideoConstraints(nextMode)));
   if (idealTrack) {
     if (isSameCameraTrack(idealTrack, currentFacing, oldDeviceId)) {
       idealTrack.stop();

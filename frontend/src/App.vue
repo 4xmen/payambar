@@ -1013,7 +1013,7 @@ onBeforeUnmount(() => {
           @start-call="onStartCall('audio')"
           @start-video-call="onStartCall('video')"
           @load-older="onLoadOlder"
-          @open-message-menu="(ev, m) => msgs.openMessageContextMenu(ev, m)"
+          @open-message-menu="(anchor, m) => msgs.openMessageContextMenu(anchor, m)"
           @close-message-menu="msgs.closeMessageContextMenu"
           @copy-message="onCopyMessage"
           @delete-message="onDeleteMessage"

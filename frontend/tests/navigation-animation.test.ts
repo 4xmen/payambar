@@ -330,10 +330,9 @@ describe('Navigation and Animation Patterns Unit Tests', () => {
       expect(input.element.value).toBe('');
     });
 
-    it('closes RulesModal on Escape key', async () => {
+    it('closes RulesModal on dialog cancel (Escape)', async () => {
       const wrapper = mount(RulesModal);
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      await wrapper.vm.$nextTick();
+      await wrapper.find('dialog').trigger('cancel');
       expect(wrapper.emitted('close')).toBeTruthy();
       wrapper.unmount();
     });
@@ -380,12 +379,12 @@ describe('Navigation and Animation Patterns Unit Tests', () => {
 
     it('ensures closed modals are display: none for discrete transitions', () => {
       expect(css).toMatch(/dialog\.modal\s*\{[^}]*display:\s*none/);
-      expect(css).toMatch(/dialog\.confirm-modal-dialog\s*\{[^}]*display:\s*none/);
+      expect(css).toContain('dialog.modal.is-centered[open]');
     });
 
     it('contains modal-closing fallback animation classes', () => {
       expect(css).toContain('dialog.modal.modal-closing');
-      expect(css).toContain('dialog.confirm-modal-dialog.modal-closing');
+      expect(css).toContain('dialog.modal.modal-closing .confirm-modal-card');
     });
 
     it('contains .fade transition classes for micro-interactions', () => {

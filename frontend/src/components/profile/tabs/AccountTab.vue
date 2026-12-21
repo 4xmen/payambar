@@ -110,3 +110,88 @@ async function onDeleteAccount() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.account-session-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.account-session-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.account-card-title {
+  font-size: var(--font-base);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.account-card-desc {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.account-danger-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border-color: var(--danger-border);
+  background: var(--surface);
+}
+
+.danger-title {
+  color: var(--danger-text);
+}
+
+.btn-logout-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.95rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-logout-inline:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.danger-text {
+  color: var(--danger-text);
+  font-size: 0.84375rem;
+  line-height: 1.55;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  padding: 0.75rem 0.95rem;
+  border-radius: var(--radius-sm);
+}
+
+.danger-input {
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.9375rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.danger-input:focus {
+  outline: none;
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12);
+}
+</style>
