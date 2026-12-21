@@ -316,21 +316,28 @@ func serveStatics(router *gin.Engine) {
 		}
 	})
 
-	// Serve index.html for all other routes (SPA)
+	router.GET("/", serveIndexHTML)
+	router.HEAD("/", serveIndexHTML)
+	router.GET("/index.html", serveIndexHTML)
+	router.HEAD("/index.html", serveIndexHTML)
+
 	router.NoRoute(func(c *gin.Context) {
 		if !shouldServeSPA(c) {
 			c.JSON(http.StatusNotFound, gin.H{"error": __("not found")})
 			return
 		}
-
-		data, err := fs.ReadFile(staticFS, "static/index.html")
-		if err != nil {
-			c.JSON(404, gin.H{"error": __("not found")})
-			return
-		}
-		c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
-		c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+		serveIndexHTML(c)
 	})
+}
+
+func serveIndexHTML(c *gin.Context) {
+	data, err := fs.ReadFile(staticFS, "static/index.html")
+	if err != nil {
+		c.JSON(404, gin.H{"error": __("not found")})
+		return
+	}
+	c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", data)
 }
 
 // Serve PWA icons
