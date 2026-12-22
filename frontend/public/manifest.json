@@ -1,13 +1,14 @@
 {
+  "id": "/",
   "name": "PayamBar",
   "short_name": "PayamBar",
-  "description": "A minimal E2EE messenger",
+  "description": "پیام‌رسان سبک با رمزنگاری سرتاسری",
   "start_url": "/",
   "display": "standalone",
   "scope": "/",
   "orientation": "any",
-  "background_color": "#0f1117",
-  "theme_color": "#0f1117",
+  "background_color": "#0f1115",
+  "theme_color": "#0f1115",
   "dir": "rtl",
   "lang": "fa",
   "icons": [
@@ -52,10 +53,10 @@
   ],
   "shortcuts": [
     {
-      "name": "جستجوی گفتگوها",
-      "short_name": "جستجو",
-      "description": "جستجو در گفتگوها",
-      "url": "/",
+      "name": "گفتگوی جدید",
+      "short_name": "جدید",
+      "description": "شروع گفتگوی جدید",
+      "url": "/new-chat",
       "icons": [{ "src": "/favicon-96.png", "sizes": "96x96" }]
     }
   ],

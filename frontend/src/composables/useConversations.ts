@@ -1,5 +1,5 @@
 import { computed, reactive, ref } from 'vue';
-import type { Conversation, Message, PullToRefreshState } from '../types';
+import type { Conversation, MenuAnchor, Message, PullToRefreshState } from '../types';
 import { API_URL, handleUnauthorized } from '../services/api';
 import {
   clearUnreadCount,
@@ -25,11 +25,13 @@ const conversationMenu = reactive<{
   show: boolean;
   x: number;
   y: number;
+  triggerEl: HTMLElement | null;
   conversation: Conversation | null;
 }>({
   show: false,
   x: 0,
   y: 0,
+  triggerEl: null,
   conversation: null,
 });
 
@@ -291,16 +293,24 @@ function reconcileConversations(
     return true;
   }
 
-  function openConversationMenu(event: MouseEvent, conv: Conversation) {
-    const targetRect = (event.currentTarget as HTMLElement)?.getBoundingClientRect();
+  function openConversationMenu(anchorOrEvent: MenuAnchor | MouseEvent, conv: Conversation) {
     conversationMenu.show = true;
-    conversationMenu.x = targetRect ? targetRect.left : event.clientX || 0;
-    conversationMenu.y = targetRect ? targetRect.bottom : event.clientY || 0;
+    if ('clientX' in anchorOrEvent) {
+      const target = anchorOrEvent.currentTarget instanceof HTMLElement ? anchorOrEvent.currentTarget : null;
+      conversationMenu.x = anchorOrEvent.clientX || 0;
+      conversationMenu.y = anchorOrEvent.clientY || 0;
+      conversationMenu.triggerEl = target;
+    } else {
+      conversationMenu.x = anchorOrEvent.x;
+      conversationMenu.y = anchorOrEvent.y;
+      conversationMenu.triggerEl = anchorOrEvent.triggerEl ?? null;
+    }
     conversationMenu.conversation = conv;
   }
 
   function closeConversationMenu() {
     conversationMenu.show = false;
+    conversationMenu.triggerEl = null;
     conversationMenu.conversation = null;
   }
 

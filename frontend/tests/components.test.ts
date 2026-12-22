@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import LoginForm from '@/components/auth/LoginForm.vue';
 import RegisterForm from '@/components/auth/RegisterForm.vue';
@@ -21,6 +21,7 @@ import MessageInputArea from '@/components/chat/MessageInputArea.vue';
 import MessageMedia from '@/components/chat/MessageMedia.vue';
 import VoicePlayer from '@/components/chat/VoicePlayer.vue';
 import MessageContextMenu from '@/components/chat/MessageContextMenu.vue';
+import ConversationContextMenu from '@/components/chat/ConversationContextMenu.vue';
 import ChatListPanel from '@/components/chat/ChatListPanel.vue';
 import MessagesContainer from '@/components/chat/MessagesContainer.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
@@ -966,6 +967,86 @@ describe('Component Unit Tests', () => {
       await wrapper.setProps({ searchQuery: '' });
       await wrapper.find('.empty-action-btn').trigger('click');
       expect(wrapper.emitted('open-new-chat')).toBeTruthy();
+    });
+
+    it('emits cursor coordinates on conversation right-click and supports long-press without opening chat', async () => {
+      vi.useFakeTimers();
+      const conv: Conversation = {
+        id: 1,
+        user_id: 42,
+        username: 'sara',
+        display_name: 'سارا',
+        unread_count: 2,
+      };
+      const wrapper = mount(ConversationItem, {
+        props: { conversation: conv, isActive: false },
+      });
+
+      await wrapper.trigger('contextmenu', { clientX: 120, clientY: 240 });
+      expect(wrapper.emitted('open-menu')?.[0]).toEqual([{ x: 120, y: 240 }, conv]);
+
+      await wrapper.trigger('touchstart', { touches: [{ clientX: 50, clientY: 60 }] });
+      vi.advanceTimersByTime(470);
+      expect(wrapper.emitted('open-menu')?.[1]).toEqual([{ x: 50, y: 60 }, conv]);
+
+      await wrapper.trigger('touchend');
+      await wrapper.trigger('click');
+      expect(wrapper.emitted('select')).toBeFalsy();
+      vi.useRealTimers();
+    });
+
+    it('hides actions for pending messages and copy for media in MessageContextMenu', async () => {
+      const pendingMsg: Message = {
+        id: null,
+        client_message_id: 'c-1',
+        sender_id: 1,
+        receiver_id: 2,
+        content: 'در حال ارسال',
+        status: 'sending',
+        created_at: '2026-02-23T10:00:00Z',
+      };
+      const pendingWrapper = mount(MessageContextMenu, {
+        props: { show: true, x: 20, y: 20, message: pendingMsg, myUserId: 1 },
+      });
+      expect(pendingWrapper.find('.reaction-picker').exists()).toBe(false);
+      expect(pendingWrapper.find('.context-menu-item.reply').exists()).toBe(false);
+      expect(pendingWrapper.find('.context-menu-item.delete').exists()).toBe(false);
+      expect(pendingWrapper.find('.context-menu-item.copy').exists()).toBe(true);
+
+      const mediaMsg: Message = {
+        id: 15,
+        sender_id: 1,
+        receiver_id: 2,
+        content: '📎 photo.png',
+        file_url: '/api/files/photo.png',
+        status: 'sent',
+        created_at: '2026-02-23T10:00:00Z',
+      };
+      const mediaWrapper = mount(MessageContextMenu, {
+        props: { show: true, x: 20, y: 20, message: mediaMsg, myUserId: 1 },
+      });
+      expect(mediaWrapper.find('.context-menu-item.copy').exists()).toBe(false);
+      expect(mediaWrapper.find('.context-menu-item.reply').exists()).toBe(true);
+      expect(mediaWrapper.find('.context-menu-item.delete').exists()).toBe(true);
+    });
+
+    it('supports Escape close and disabled mark-read in ConversationContextMenu', async () => {
+      const conv: Conversation = {
+        id: 1,
+        user_id: 10,
+        username: 'ali',
+        unread_count: 0,
+      };
+      const wrapper = mount(ConversationContextMenu, {
+        props: { show: true, x: 10, y: 10, conversation: conv },
+      });
+
+      const items = wrapper.findAll('.context-menu-item');
+      expect((items[0].element as HTMLButtonElement).disabled).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(wrapper.emitted('close')).toBeTruthy();
+      wrapper.unmount();
     });
   });
 });

@@ -988,7 +988,7 @@ type stubCallPushNotifier struct {
 	ch chan string
 }
 
-func (s *stubCallPushNotifier) SendNewMessageNotification(receiverID int, senderUsername string) {}
+func (s *stubCallPushNotifier) SendNewMessageNotification(receiverID, senderID int, senderUsername string) {}
 
 func (s *stubCallPushNotifier) SendIncomingCallNotification(receiverID int, senderUsername string, callerID int, callType string) {
 	s.ch <- callType

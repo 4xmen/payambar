@@ -57,11 +57,11 @@ type payload struct {
 	CallerID       int    `json:"caller_id,omitempty"`
 	CallerUsername string `json:"caller_username,omitempty"`
 	CallType       string `json:"call_type,omitempty"`
+	SenderID       int    `json:"sender_id,omitempty"`
 	SenderUsername string `json:"sender_username,omitempty"`
 }
 
-// SendNewMessageNotification sends a push notification to all subscriptions of receiverID (throttled to 1 per 25s per sender).
-func (n *Notifier) SendNewMessageNotification(receiverID int, senderUsername string) {
+func (n *Notifier) SendNewMessageNotification(receiverID, senderID int, senderUsername string) {
 	if n == nil {
 		return
 	}
@@ -87,12 +87,18 @@ func (n *Notifier) SendNewMessageNotification(receiverID int, senderUsername str
 	n.lastMessagePush[key] = now
 	n.mu.Unlock()
 
+	targetURL := "/"
+	if senderID > 0 {
+		targetURL = fmt.Sprintf("/chat/%d", senderID)
+	}
+
 	n.sendToUser(receiverID, payload{
 		Type:           "message",
 		Title:          "پیام جدید",
 		Body:           "پیام جدید از " + senderUsername,
+		SenderID:       senderID,
 		SenderUsername: senderUsername,
-		URL:            "/",
+		URL:            targetURL,
 	}, 86400, webpush.UrgencyNormal)
 }
 

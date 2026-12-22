@@ -144,9 +144,9 @@
     --muted: #a1a1aa;
     --muted-light: #71717a;
 
-    --primary: #2d3340;
-    --primary-hover: #394152;
-    --primary-light: rgba(255, 255, 255, 0.08);
+    --primary: #e4e4e7;
+    --primary-hover: #f4f4f5;
+    --primary-light: rgba(255, 255, 255, 0.1);
     --auth-accent: #2d3340;
     --auth-accent-soft: rgba(255, 255, 255, 0.08);
     --auth-gradient: linear-gradient(145deg, #13151a 0%, #0d0e12 100%);
@@ -162,10 +162,10 @@
     --avatar-text: #f4f4f5;
     --avatar-border: #383d4c;
 
-    --sent-bg: #27272a;
+    --sent-bg: #2e3442;
     --sent-text: #fafafa;
     --sent-meta: rgba(250, 250, 250, 0.7);
-    --received-bg: #21242d;
+    --received-bg: #1d2028;
     --received-text: #f4f4f5;
     --received-border: #2c303c;
 
@@ -197,9 +197,9 @@
         --muted: #a1a1aa;
         --muted-light: #71717a;
 
-        --primary: #2d3340;
-        --primary-hover: #394152;
-        --primary-light: rgba(255, 255, 255, 0.08);
+        --primary: #e4e4e7;
+        --primary-hover: #f4f4f5;
+        --primary-light: rgba(255, 255, 255, 0.1);
         --auth-accent: #2d3340;
         --auth-accent-soft: rgba(255, 255, 255, 0.08);
         --auth-gradient: linear-gradient(145deg, #13151a 0%, #0d0e12 100%);
@@ -215,10 +215,10 @@
         --avatar-text: #f4f4f5;
         --avatar-border: #383d4c;
 
-        --sent-bg: #27272a;
+        --sent-bg: #2e3442;
         --sent-text: #fafafa;
         --sent-meta: rgba(250, 250, 250, 0.7);
-        --received-bg: #21242d;
+        --received-bg: #1d2028;
         --received-text: #f4f4f5;
         --received-border: #2c303c;
 
@@ -1176,9 +1176,15 @@ dialog.modal[open] .confirm-modal-card {
     background: var(--surface-muted);
 }
 
-.conversation-item.active {
+.conversation-item.active,
+.conversation-item.menu-open {
     background: var(--surface-hover);
     box-shadow: inset -3px 0 0 var(--ink);
+}
+
+.conversation-item.pressing {
+    background: var(--surface-hover);
+    transform: scale(0.99);
 }
 
 .conversation-avatar {
@@ -1319,6 +1325,7 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 .conversation-menu-btn {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1335,6 +1342,7 @@ dialog.modal[open] .confirm-modal-card {
 
 .conversation-item:hover .conversation-menu-btn,
 .conversation-item:focus-within .conversation-menu-btn,
+.conversation-item.menu-open .conversation-menu-btn,
 .conversation-menu-btn:focus-visible {
     opacity: 1;
 }
@@ -1349,9 +1357,21 @@ dialog.modal[open] .confirm-modal-card {
     outline-offset: 1px;
 }
 
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
     .conversation-menu-btn {
-        opacity: 0.6;
+        opacity: 0.72;
+    }
+
+    .conversation-menu-btn::after {
+        content: "";
+        position: absolute;
+        inset: -9px;
+    }
+
+    .conversation-item {
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
     }
 }
 
@@ -1831,11 +1851,22 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 .message:hover .message-actions,
-.message:focus-within .message-actions {
+.message:focus-within .message-actions,
+.message.menu-open .message-actions {
     opacity: 1;
 }
 
+.message.menu-open .message-bubble {
+    box-shadow: 0 0 0 2px var(--ink);
+}
+
+.message.pressing .message-bubble {
+    transform: scale(0.985);
+    transition: transform 0.15s ease;
+}
+
 .message-action-btn {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1866,12 +1897,22 @@ dialog.modal[open] .confirm-modal-card {
     outline-offset: 1px;
 }
 
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
     .message-actions {
-        opacity: 0.55;
+        opacity: 0.72;
+    }
+    .message-action-btn::after {
+        content: "";
+        position: absolute;
+        inset: -9px;
     }
     .message-reply-btn {
         display: none;
+    }
+    .message-bubble {
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
     }
 }
 
@@ -2669,6 +2710,31 @@ dialog.modal[open] .confirm-modal-card {
     font-weight: 600;
 }
 
+.update-banner {
+    position: relative;
+    z-index: 9998;
+    background: var(--ink);
+    color: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0.45rem 1rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+.update-banner-btn {
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    border-radius: var(--radius-full);
+    padding: 0.15rem 0.7rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
 #toast {
     position: fixed;
     bottom: 24px;
@@ -2984,11 +3050,12 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 .image-lightbox-actions {
-    position: absolute;
-    top: -3.25rem;
-    left: 0;
+    position: fixed;
+    top: max(1rem, env(safe-area-inset-top));
+    left: max(1rem, env(safe-area-inset-left));
     display: flex;
     gap: 0.5rem;
+    z-index: 1002;
 }
 
 .lightbox-btn {

@@ -51,11 +51,13 @@ const messageContextMenu = reactive<{
   show: boolean;
   x: number;
   y: number;
+  triggerEl: HTMLElement | null;
   message: Message | null;
 }>({
   show: false,
   x: 0,
   y: 0,
+  triggerEl: null,
   message: null,
 });
 
@@ -756,11 +758,13 @@ export function useMessages() {
     messageContextMenu.show = true;
     messageContextMenu.x = anchor.x;
     messageContextMenu.y = anchor.y;
+    messageContextMenu.triggerEl = anchor.triggerEl ?? null;
     messageContextMenu.message = msg;
   }
 
   function closeMessageContextMenu() {
     messageContextMenu.show = false;
+    messageContextMenu.triggerEl = null;
     messageContextMenu.message = null;
   }
 
@@ -822,6 +826,9 @@ export function useMessages() {
       if (magnitude > 10 && event.cancelable) {
         event.preventDefault();
       }
+    } else if (deltaY > 12) {
+      pullToRefresh.pulling = false;
+      pullToRefresh.currentY = 0;
     } else {
       pullToRefresh.currentY = 0;
     }

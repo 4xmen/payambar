@@ -141,6 +141,11 @@ describe('Composables', () => {
       });
       expect(refreshed).toBe(true);
       expect(msgs.pullToRefresh.pulling).toBe(false);
+
+      msgs.handlePullStart({ touches: [{ clientY: 500 }] } as any, mockContainer, 2);
+      expect(msgs.pullToRefresh.pulling).toBe(true);
+      msgs.handlePullMove({ touches: [{ clientY: 530 }] } as any);
+      expect(msgs.pullToRefresh.pulling).toBe(false);
     });
 
     it('adds optimistic voice message during upload and reconciles with server response', async () => {

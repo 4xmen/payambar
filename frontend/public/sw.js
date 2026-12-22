@@ -1,4 +1,3 @@
-// Service Worker for offline support and caching
 const BUILD_HASH = '__BUILD_HASH__';
 const CACHE_NAME = `payambar-${BUILD_HASH}`;
 
@@ -18,7 +17,6 @@ const PRECACHE_URLS = [
   /*__PRECACHE_ASSETS__*/
 ];
 
-// ── Install: precache shell assets safely ───────────────────────────────────
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
@@ -30,16 +28,13 @@ self.addEventListener('install', (event) => {
               await cache.put(url, response);
             }
           } catch {
-            // Ignore non-critical pre-cache fetch failures
           }
         })
       );
     })
   );
-  self.skipWaiting();
 });
 
-// ── Activate: purge old caches ──────────────────────────────────────────────
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((names) => {
@@ -53,20 +48,17 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// ── Messages from the page ─────────────────────────────────────────────────
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
 });
 
-// ── Fetch strategy ─────────────────────────────────────────────────────────
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-  // SPA navigation requests
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)
@@ -89,13 +81,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Authenticated API responses must never be cached or served cross-session.
-  // Leave these requests to the network/browser instead of the service worker.
   if (url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Shell & Static assets: stale-while-revalidate with safe catch handler
+  if (url.pathname === '/manifest.json') {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone).catch(() => {}));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request).then((cached) => cached || Response.error()))
+    );
+    return;
+  }
+
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(event.request);
@@ -107,7 +111,6 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => {
-          // If network fetch fails in background, return cached or fallback
           return cached || Response.error();
         });
 
@@ -116,7 +119,6 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// ── Push notifications ──────────────────────────────────────────────────────
 self.addEventListener('push', (event) => {
   if (!event.data) return;
 
@@ -132,17 +134,24 @@ self.addEventListener('push', (event) => {
   const title = payload.title || (isCall ? (isVideoCall ? '📹 تماس تصویری ورودی' : '📞 تماس صوتی ورودی') : 'پیام جدید');
   const callerName = payload.caller_username || payload.body || (isVideoCall ? 'تماس تصویری' : 'تماس صوتی');
 
+  const fallbackUrl = isCall
+    ? `/?call_from=${payload.caller_id || ''}`
+    : payload.sender_id
+      ? `/chat/${payload.sender_id}`
+      : '/';
+
   const options = {
     body: isCall ? `${isVideoCall ? 'تماس تصویری از طرف' : 'تماس از طرف'} ${callerName}` : (payload.body || 'پیام جدید دارید'),
     icon: '/favicon-192.png',
     badge: '/favicon-96.png',
     data: {
-      url: payload.url || (isCall ? `/?call_from=${payload.caller_id || ''}` : '/'),
+      url: payload.url || fallbackUrl,
       type: payload.type || 'message',
       caller_id: payload.caller_id,
+      sender_id: payload.sender_id,
       sender_username: payload.sender_username,
     },
-    tag: isCall ? `call-${payload.caller_id || 'active'}` : `msg-${payload.sender_username || 'chat'}`,
+    tag: isCall ? `call-${payload.caller_id || 'active'}` : `msg-${payload.sender_id || payload.sender_username || 'chat'}`,
     renotify: true,
     requireInteraction: isCall,
     vibrate: isCall ? [300, 200, 300, 200, 500, 200, 500] : [100, 50, 100],
@@ -157,7 +166,6 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
-// ── Notification click ──────────────────────────────────────────────────────
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
@@ -165,8 +173,10 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
+  const data = event.notification.data || {};
+  const isCall = data.type === 'incoming_call';
   const isAnswerAction = event.action === 'answer';
-  let rawUrl = event.notification.data?.url || '/';
+  let rawUrl = data.url || '/';
   if (isAnswerAction) {
     rawUrl = rawUrl + (rawUrl.includes('?') ? '&' : '?') + 'auto_answer=1';
   }
@@ -175,15 +185,19 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
-        if (client.url && client.url.includes(self.location.origin) && 'focus' in client) {
-          if (isAnswerAction) {
+        if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
+          if (isCall) {
+            if (isAnswerAction) {
+              client.postMessage({
+                type: 'auto_answer',
+                caller_id: data.caller_id,
+              });
+            }
+          } else if (data.sender_id) {
             client.postMessage({
-              type: 'auto_answer',
-              caller_id: event.notification.data?.caller_id,
+              type: 'open_chat',
+              user_id: data.sender_id,
             });
-          }
-          if ('navigate' in client && targetUrl !== client.url) {
-            client.navigate(targetUrl);
           }
           return client.focus();
         }
@@ -192,5 +206,33 @@ self.addEventListener('notificationclick', (event) => {
         return clients.openWindow(targetUrl);
       }
     })
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      let newSub = event.newSubscription || null;
+      if (!newSub) {
+        const appServerKey = event.oldSubscription?.options?.applicationServerKey;
+        if (appServerKey) {
+          newSub = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appServerKey,
+          });
+        }
+      }
+      if (!newSub) return;
+      const subJSON = newSub.toJSON();
+      const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windowClients) {
+        if (client.url && client.url.startsWith(self.location.origin)) {
+          client.postMessage({
+            type: 'push_subscription_changed',
+            subscription: subJSON,
+          });
+        }
+      }
+    })().catch(() => {})
   );
 });

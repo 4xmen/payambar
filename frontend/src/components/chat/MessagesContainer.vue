@@ -14,6 +14,7 @@ const props = defineProps<{
   peerName?: string;
   pullToRefresh: PullToRefreshState;
   firstUnreadMessageId?: number | null;
+  activeMenuMessage?: Message | null;
 }>();
 
 const emit = defineEmits<{
@@ -126,6 +127,15 @@ watch(
   { immediate: true }
 );
 
+function isMenuOpenMessage(msg: Message): boolean {
+  const active = props.activeMenuMessage;
+  if (!active) return false;
+  if (active.id != null && msg.id != null) {
+    return Number(active.id) === Number(msg.id);
+  }
+  return Boolean(active.client_message_id && active.client_message_id === msg.client_message_id);
+}
+
 function showDaySeparator(index: number): boolean {
   const cur = dayKey(props.messages[index]?.created_at);
   if (!cur) return false;
@@ -227,6 +237,7 @@ defineExpose({
         :my-user-id="myUserId"
         :peer-name="peerName"
         :is-live="isLiveMessage(msg)"
+        :is-menu-open="isMenuOpenMessage(msg)"
         :grouped-with-prev="!showDaySeparator(index) && sameGroup(messages[index - 1], msg)"
         :grouped-with-next="index + 1 < messages.length && !showDaySeparator(index + 1) && sameGroup(msg, messages[index + 1])"
         @open-menu="(anchor, m) => emit('open-message-menu', anchor, m)"

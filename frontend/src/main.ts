@@ -3,24 +3,32 @@ import App from './App.vue';
 import '../styles.css';
 import { useCall } from './composables/useCall';
 import { useMessages } from './composables/useMessages';
+import { applyServiceWorkerUpdate, initPWAInstallListeners, setWaitingServiceWorker } from './composables/usePWA';
 
 const app = createApp(App);
 app.mount('#app');
 
+if (typeof window !== 'undefined') {
+  initPWAInstallListeners();
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let refreshing = false;
   let pendingReload = false;
+  let lastUpdateCheckAt = 0;
 
   const { activeCall, incomingCall, outgoingCall } = useCall();
-  const { recordingVoice, sendingVoice } = useMessages();
+  const { recordingVoice, sendingVoice, messageText, pendingAttachments } = useMessages();
 
-  const isBusyForReload = () =>
+  const isBusyForUpdate = () =>
     Boolean(
       activeCall.value ||
         incomingCall.value ||
         outgoingCall.value ||
         recordingVoice.value ||
-        sendingVoice.value
+        sendingVoice.value ||
+        messageText.value.trim() ||
+        pendingAttachments.value.length > 0
     );
 
   const triggerReload = () => {
@@ -30,9 +38,9 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   };
 
   watch(
-    [activeCall, incomingCall, outgoingCall, recordingVoice, sendingVoice],
+    [activeCall, incomingCall, outgoingCall, recordingVoice, sendingVoice, messageText, pendingAttachments],
     () => {
-      if (pendingReload && !isBusyForReload()) {
+      if (pendingReload && !isBusyForUpdate()) {
         pendingReload = false;
         triggerReload();
       }
@@ -40,16 +48,18 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   );
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (isBusyForReload()) {
+    if (isBusyForUpdate()) {
       pendingReload = true;
       return;
     }
     triggerReload();
   });
 
-  const sendSkipWaiting = (registration: ServiceWorkerRegistration) => {
-    if (registration.waiting) {
-      registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+  const handleWaitingWorker = (registration: ServiceWorkerRegistration) => {
+    if (!registration.waiting) return;
+    setWaitingServiceWorker(registration.waiting);
+    if (!isBusyForUpdate()) {
+      applyServiceWorkerUpdate();
     }
   };
 
@@ -60,7 +70,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     if (!worker) return;
     worker.addEventListener('statechange', () => {
       if (worker.state === 'installed' && registration.waiting) {
-        sendSkipWaiting(registration);
+        handleWaitingWorker(registration);
       }
     });
   };
@@ -69,10 +79,18 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
       .then((reg) => {
-        console.log('SW registered:', reg.scope);
-        sendSkipWaiting(reg);
+        lastUpdateCheckAt = Date.now();
+        handleWaitingWorker(reg);
         watchInstalling(reg.installing, reg);
         reg.addEventListener('updatefound', () => watchInstalling(reg.installing, reg));
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible') return;
+          if (Date.now() - lastUpdateCheckAt > 30 * 60 * 1000) {
+            lastUpdateCheckAt = Date.now();
+            reg.update().catch(() => {});
+          }
+        });
       })
       .catch((err) => console.error('SW registration failed:', err));
   });

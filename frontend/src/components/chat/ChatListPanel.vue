@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { Conversation, PullToRefreshState, SearchUser } from '../../types';
+import type { Conversation, MenuAnchor, PullToRefreshState, SearchUser } from '../../types';
 import UserProfileBar from './UserProfileBar.vue';
 import ConversationItem from './ConversationItem.vue';
 import ConversationContextMenu from './ConversationContextMenu.vue';
@@ -22,6 +22,7 @@ defineProps<{
     show: boolean;
     x: number;
     y: number;
+    triggerEl?: HTMLElement | null;
     conversation: Conversation | null;
   };
   showNewChatModal: boolean;
@@ -32,7 +33,7 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'open-profile'): void;
   (e: 'select-conversation', conv: Conversation): void;
-  (e: 'open-conversation-menu', event: MouseEvent, conv: Conversation): void;
+  (e: 'open-conversation-menu', anchor: MenuAnchor, conv: Conversation): void;
   (e: 'mark-read-conversation', conv: Conversation): void;
   (e: 'delete-conversation', conv: Conversation): void;
   (e: 'close-conversation-menu'): void;
@@ -167,9 +168,10 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
         :key="conv.user_id"
         :conversation="conv"
         :is-active="conv.user_id === currentConversationId"
+        :is-menu-open="conversationMenu.show && conversationMenu.conversation?.user_id === conv.user_id"
         :messages-by-user="messagesByUser"
         @select="emit('select-conversation', $event)"
-        @open-menu="emit('open-conversation-menu', $event, conv)"
+        @open-menu="(anchor, c) => emit('open-conversation-menu', anchor, c)"
       />
     </div>
 
@@ -195,15 +197,18 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
       </svg>
     </button>
 
-    <ConversationContextMenu
-      :show="conversationMenu.show"
-      :x="conversationMenu.x"
-      :y="conversationMenu.y"
-      :conversation="conversationMenu.conversation"
-      @mark-read="emit('mark-read-conversation', $event)"
-      @delete="emit('delete-conversation', $event)"
-      @close="emit('close-conversation-menu')"
-    />
+    <Teleport to="body">
+      <ConversationContextMenu
+        :show="conversationMenu.show"
+        :x="conversationMenu.x"
+        :y="conversationMenu.y"
+        :trigger-el="conversationMenu.triggerEl"
+        :conversation="conversationMenu.conversation"
+        @mark-read="emit('mark-read-conversation', $event)"
+        @delete="emit('delete-conversation', $event)"
+        @close="emit('close-conversation-menu')"
+      />
+    </Teleport>
 
     <NewChatModal
       :is-open="showNewChatModal"

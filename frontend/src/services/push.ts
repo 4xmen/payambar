@@ -36,6 +36,15 @@ export async function subscribePush(apiUrl: string, token: string): Promise<void
   }
 
   const subJSON = subscription.toJSON();
+  await syncPushSubscription(apiUrl, token, subJSON);
+}
+
+export async function syncPushSubscription(
+  apiUrl: string,
+  token: string,
+  subJSON: PushSubscriptionJSON
+): Promise<void> {
+  if (!subJSON.endpoint) return;
   const res = await fetch(`${apiUrl}/push/subscribe`, {
     method: 'POST',
     headers: {

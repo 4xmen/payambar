@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Conversation, MenuAnchor, Message, PendingAttachment, PullToRefreshState, VoicePreview } from '../../types';
 import ChatHeader from './ChatHeader.vue';
 import MessagesContainer from './MessagesContainer.vue';
@@ -21,6 +21,7 @@ const props = defineProps<{
     show: boolean;
     x: number;
     y: number;
+    triggerEl?: HTMLElement | null;
     message: Message | null;
   };
   pullToRefresh: PullToRefreshState;
@@ -74,7 +75,26 @@ const showScrollBottom = ref<boolean>(false);
 const unreadBelowCount = ref<number>(0);
 const previewImageUrl = ref<string | null>(null);
 const isDraggingFile = ref<boolean>(false);
+const inputAreaHeight = ref<number>(0);
 let dragDepth = 0;
+let inputResizeObserver: ResizeObserver | null = null;
+
+const chatPanelStyle = computed(() =>
+  inputAreaHeight.value > 0 ? { '--input-area-offset': `${inputAreaHeight.value}px` } : undefined
+);
+
+onMounted(() => {
+  const el = (inputAreaRef.value as any)?.$el as HTMLElement | undefined;
+  if (el && typeof ResizeObserver !== 'undefined') {
+    const syncHeight = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) inputAreaHeight.value = Math.round(h);
+    };
+    syncHeight();
+    inputResizeObserver = new ResizeObserver(syncHeight);
+    inputResizeObserver.observe(el);
+  }
+});
 
 function hasDraggedFiles(event: DragEvent): boolean {
   return Boolean(event.dataTransfer?.types?.includes('Files'));
@@ -134,6 +154,8 @@ watch(previewImageUrl, (newVal) => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onPreviewKeydown);
+  inputResizeObserver?.disconnect();
+  inputResizeObserver = null;
 });
 
 function scrollToBottom() {
@@ -217,6 +239,7 @@ defineExpose({
   <div
     class="chat-panel"
     :class="{ 'mobile-hide': chatListOpen, 'is-dragging-panel': isDraggingFile }"
+    :style="chatPanelStyle"
     @dragenter="onPanelDragEnter"
     @dragover="onPanelDragOver"
     @dragleave="onPanelDragLeave"
@@ -252,6 +275,7 @@ defineExpose({
       :peer-name="conversation?.display_name || conversation?.username || ''"
       :pull-to-refresh="pullToRefresh"
       :first-unread-message-id="firstUnreadMessageId"
+      :active-menu-message="messageContextMenu.show ? messageContextMenu.message : null"
       @load-older="emit('load-older')"
       @open-message-menu="(anchor, m) => emit('open-message-menu', anchor, m)"
       @reply-message="(m) => emit('reply-message', m)"
@@ -284,18 +308,21 @@ defineExpose({
       </button>
     </transition>
 
-    <MessageContextMenu
-      :show="messageContextMenu.show"
-      :x="messageContextMenu.x"
-      :y="messageContextMenu.y"
-      :message="messageContextMenu.message"
-      :my-user-id="myUserId"
-      @copy="emit('copy-message', $event)"
-      @delete="emit('delete-message', $event)"
-      @reply="emit('reply-message', $event)"
-      @react="(m, emoji) => emit('react-message', m, emoji)"
-      @close="emit('close-message-menu')"
-    />
+    <Teleport to="body">
+      <MessageContextMenu
+        :show="messageContextMenu.show"
+        :x="messageContextMenu.x"
+        :y="messageContextMenu.y"
+        :trigger-el="messageContextMenu.triggerEl"
+        :message="messageContextMenu.message"
+        :my-user-id="myUserId"
+        @copy="emit('copy-message', $event)"
+        @delete="emit('delete-message', $event)"
+        @reply="emit('reply-message', $event)"
+        @react="(m, emoji) => emit('react-message', m, emoji)"
+        @close="emit('close-message-menu')"
+      />
+    </Teleport>
 
     <MessageInputArea
       ref="inputAreaRef"

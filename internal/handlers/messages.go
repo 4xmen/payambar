@@ -63,7 +63,7 @@ type ReactionBroadcaster interface {
 
 // PushNotifier sends push notifications to offline users
 type PushNotifier interface {
-	SendNewMessageNotification(receiverID int, senderUsername string)
+	SendNewMessageNotification(receiverID, senderID int, senderUsername string)
 	VAPIDPublicKey() string
 }
 

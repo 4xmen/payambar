@@ -18,6 +18,7 @@ const props = defineProps<{
   myUserId: number | null;
   peerName?: string;
   isLive?: boolean;
+  isMenuOpen?: boolean;
   groupedWithPrev?: boolean;
   groupedWithNext?: boolean;
 }>();
@@ -58,6 +59,8 @@ const showStatus = computed(() =>
 
 const showFooter = computed(() => !props.groupedWithNext || showStatus.value);
 
+const formattedTime = computed(() => formatTime(props.message.created_at));
+
 const statusTitle = computed(() => {
   if (props.message.id == null || props.message.status === 'sending') return 'در حال ارسال...';
   if (props.message.status === 'read') return 'خوانده شد';
@@ -66,14 +69,23 @@ const statusTitle = computed(() => {
 });
 
 function openMenuAtPointer(event: MouseEvent) {
+  if (longPress.isRecentLongPress()) return;
   emit('open-menu', { x: event.clientX, y: event.clientY }, props.message);
 }
 
 function openMenuAtButton(event: MouseEvent) {
-  const target = event.currentTarget;
-  const rect = target instanceof HTMLElement ? target.getBoundingClientRect() : null;
-  const anchor = rect ? { x: rect.left, y: rect.bottom } : { x: event.clientX, y: event.clientY };
+  const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const rect = target?.getBoundingClientRect();
+  const anchor: MenuAnchor = rect
+    ? { x: rect.left, y: rect.bottom, triggerEl: target }
+    : { x: event.clientX, y: event.clientY, triggerEl: target };
   emit('open-menu', anchor, props.message);
+}
+
+function onBubbleClickCapture(event: MouseEvent) {
+  if (!longPress.consumeLongPress()) return;
+  event.preventDefault();
+  event.stopPropagation();
 }
 </script>
 
@@ -85,6 +97,8 @@ function openMenuAtButton(event: MouseEvent) {
       Number(message.sender_id) === Number(myUserId) ? 'sent' : 'received',
       {
         'message-live-enter': isLive,
+        'menu-open': isMenuOpen,
+        pressing: longPress.isPressing.value,
         'group-prev': groupedWithPrev,
         'group-next': groupedWithNext,
         'emoji-only': !message.file_url && !message.reply_to_id && isEmojiOnly(message.content),
@@ -95,7 +109,9 @@ function openMenuAtButton(event: MouseEvent) {
       <div
         class="message-bubble"
         :class="{ 'media-bubble': message.file_url }"
-        @contextmenu.prevent="openMenuAtPointer"
+        :title="formattedTime || undefined"
+        @click.capture="onBubbleClickCapture"
+        @contextmenu.prevent.stop="openMenuAtPointer"
         @touchstart.passive="longPress.onTouchStart"
         @touchmove.passive="longPress.onTouchMove"
         @touchend="longPress.cancel"
@@ -142,7 +158,7 @@ function openMenuAtButton(event: MouseEvent) {
           aria-label="پاسخ به پیام"
           title="پاسخ به پیام"
         >
-          <svg class="icon-svg" viewBox="0 0 24 24">
+          <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
             <polyline points="9 17 4 12 9 7" />
             <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
           </svg>
@@ -150,11 +166,13 @@ function openMenuAtButton(event: MouseEvent) {
         <button
           type="button"
           class="message-action-btn message-menu-btn"
+          aria-haspopup="menu"
+          :aria-expanded="Boolean(isMenuOpen)"
           @click.stop="openMenuAtButton"
           aria-label="گزینه‌های پیام"
           title="گزینه‌های پیام"
         >
-          <svg class="icon-svg" viewBox="0 0 24 24">
+          <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="1" />
             <circle cx="19" cy="12" r="1" />
             <circle cx="5" cy="12" r="1" />
@@ -198,7 +216,7 @@ function openMenuAtButton(event: MouseEvent) {
             <path d="M20 6 9 17l-5-5" />
           </svg>
         </span>
-        <span class="message-time">{{ formatTime(message.created_at) }}</span>
+        <span class="message-time">{{ formattedTime }}</span>
       </div>
     </div>
   </div>

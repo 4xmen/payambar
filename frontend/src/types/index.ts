@@ -152,12 +152,14 @@ export interface WebRTCConfig {
 export interface MenuAnchor {
   x: number;
   y: number;
+  triggerEl?: HTMLElement | null;
 }
 
 export interface ContextMenuState {
   show: boolean;
   x: number;
   y: number;
+  triggerEl?: HTMLElement | null;
   message?: Message | null;
   conversation?: Conversation | null;
 }

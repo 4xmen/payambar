@@ -34,7 +34,7 @@ type Hub struct {
 
 // PushNotifier sends push notifications to offline users.
 type PushNotifier interface {
-	SendNewMessageNotification(receiverID int, senderUsername string)
+	SendNewMessageNotification(receiverID, senderID int, senderUsername string)
 	SendIncomingCallNotification(receiverID int, senderUsername string, callerID int, callType string)
 }
 
@@ -365,7 +365,7 @@ func (h *Hub) broadcast_message(message interface{}) {
 					if senderUsername == "" {
 						senderUsername = "someone"
 					}
-					pn.SendNewMessageNotification(rID, senderUsername)
+					pn.SendNewMessageNotification(rID, sID, senderUsername)
 				}(receiverID, senderID)
 			}
 		} else if msg.Type == "status_update" || msg.Type == "reaction_update" {

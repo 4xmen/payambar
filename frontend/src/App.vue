@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { CallMediaType, Conversation, E2EEEncryptedPayload, Message, SearchUser } from './types';
+import type { CallMediaType, Conversation, E2EEEncryptedPayload, MenuAnchor, Message, SearchUser } from './types';
 import { API_URL, setUnauthorizedHandler } from './services/api';
 import { buildWsTextPayload, unreadIncomingIds } from './services/messages';
 import { findByUserId, markConversationRead } from './services/conversations';
-import { unsubscribePush } from './services/push';
+import { syncPushSubscription, unsubscribePush } from './services/push';
 import { unlockAudio } from './services/sound';
+import { updateAppBadge, usePWA } from './composables/usePWA';
 
 import { useAuth } from './composables/useAuth';
 import { useConversations } from './composables/useConversations';
@@ -103,6 +104,8 @@ const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts, typingUsers } 
 const appVersion = ref<string>('');
 const isProfileModalOpen = ref<boolean>(false);
 const firstUnreadMessageId = ref<number | null>(null);
+const pendingShareText = ref<string>('');
+const { updateReady, applyServiceWorkerUpdate } = usePWA();
 let clientMsgSeq = 0;
 
 function nextClientId(prefix: string): string {
@@ -152,11 +155,19 @@ async function onSelectConversation(conv: Conversation) {
   }
   if (Number(prevUserId) !== Number(targetUserId)) {
     const savedDraft = msgs.draftsByUser[Number(targetUserId)];
-    if (savedDraft !== undefined) {
+    if (pendingShareText.value) {
+      messageText.value = savedDraft ? `${savedDraft}\n${pendingShareText.value}` : pendingShareText.value;
+      pendingShareText.value = '';
+    } else if (savedDraft !== undefined) {
       messageText.value = savedDraft;
     } else if (prevUserId != null) {
       messageText.value = '';
     }
+  } else if (pendingShareText.value) {
+    messageText.value = messageText.value.trim()
+      ? `${messageText.value}\n${pendingShareText.value}`
+      : pendingShareText.value;
+    pendingShareText.value = '';
   }
   if ((msgs.recordingVoice.value || msgs.voicePreview.value || msgs.pendingAttachments.value.length > 0) && Number(prevUserId) !== Number(targetUserId)) {
     if (msgs.recordingElapsedSec.value >= 2 || msgs.voicePreview.value) {
@@ -494,14 +505,30 @@ function returnToActiveCallChat() {
 
 async function onCopyMessage(msg: Message) {
   msgs.closeMessageContextMenu();
-  if (!msg.content) return;
+  const text = msg.content || '';
+  if (!text.trim()) return;
   try {
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(msg.content);
+      await navigator.clipboard.writeText(text);
+      toast.showToast('کپی شد');
+      return;
     }
-    toast.showToast('کپی شد');
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok) {
+      toast.showToast('کپی شد');
+    } else {
+      toast.showToast('خطا در کپی پیام', 'error');
+    }
   } catch {
-    toast.showToast('خطا در کپی پیام');
+    toast.showToast('خطا در کپی پیام', 'error');
   }
 }
 
@@ -624,9 +651,30 @@ async function onSelectNewChatUser(user: SearchUser) {
   }
 }
 
-function onGlobalClick() {
+function closeAllContextMenus() {
   msgs.closeMessageContextMenu();
   convs.closeConversationMenu();
+}
+
+function onOpenConversationMenu(anchor: MenuAnchor, conv: Conversation) {
+  msgs.closeMessageContextMenu();
+  convs.openConversationMenu(anchor, conv);
+}
+
+function onOpenMessageMenu(anchor: MenuAnchor, msg: Message) {
+  convs.closeConversationMenu();
+  msgs.openMessageContextMenu(anchor, msg);
+}
+
+function onGlobalScroll(event: Event) {
+  if (!messageContextMenu.show && !conversationMenu.show) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest('.context-menu')) return;
+  closeAllContextMenus();
+}
+
+function onGlobalClick() {
+  closeAllContextMenus();
 }
 
 let isAuthenticating = false;
@@ -695,6 +743,15 @@ function handleServiceWorkerMessage(event: MessageEvent) {
   if (event.data?.type === 'auto_answer') {
     const callerId = event.data.caller_id ? Number(event.data.caller_id) : null;
     handleAutoAnswer(callerId);
+  } else if (event.data?.type === 'open_chat') {
+    const targetId = Number(event.data.user_id);
+    if (targetId && isAuthed.value) {
+      restoreConversationById(targetId);
+    }
+  } else if (event.data?.type === 'push_subscription_changed') {
+    if (token.value && event.data.subscription) {
+      syncPushSubscription(API_URL, token.value, event.data.subscription).catch(() => {});
+    }
   }
 }
 
@@ -707,8 +764,16 @@ function parseCallQueryParams() {
     .map((v) => (v || '').trim())
     .filter(Boolean);
 
-  if (sharedParts.length > 0 && !messageText.value.trim()) {
-    messageText.value = sharedParts.join('\n');
+  if (sharedParts.length > 0) {
+    const sharedText = sharedParts.join('\n');
+    if (currentConversationId.value) {
+      messageText.value = messageText.value.trim()
+        ? `${messageText.value}\n${sharedText}`
+        : sharedText;
+    } else {
+      pendingShareText.value = sharedText;
+      toast.showToast('متن اشتراک‌گذاری‌شده آماده است؛ گفتگو را انتخاب کنید');
+    }
   }
 
   if (callFrom) {
@@ -933,7 +998,22 @@ function resetAuthenticatedState() {
   isProfileModalOpen.value = false;
   showNewChatModal.value = false;
   searchQuery.value = '';
+  pendingShareText.value = '';
+  updateAppBadge(0);
 }
+
+watch(
+  [() => isAuthed.value, () => conversations.value.map((c) => c.unread_count || 0)],
+  ([authed, counts]) => {
+    if (!authed) {
+      updateAppBadge(0);
+      return;
+    }
+    const total = counts.reduce((sum, n) => sum + Number(n || 0), 0);
+    updateAppBadge(total);
+  },
+  { immediate: true }
+);
 
 function onLogout() {
   const currentToken = token.value;
@@ -954,6 +1034,9 @@ function onLogout() {
 onMounted(async () => {
   setUnauthorizedHandler(onLogout);
   window.addEventListener('click', onGlobalClick);
+  window.addEventListener('contextmenu', onGlobalClick);
+  window.addEventListener('resize', onGlobalClick);
+  window.addEventListener('scroll', onGlobalScroll, { capture: true, passive: true });
   window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
   window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
   window.addEventListener('popstate', handlePopState);
@@ -973,6 +1056,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   setUnauthorizedHandler(null);
   window.removeEventListener('click', onGlobalClick);
+  window.removeEventListener('contextmenu', onGlobalClick);
+  window.removeEventListener('resize', onGlobalClick);
+  window.removeEventListener('scroll', onGlobalScroll, true);
   window.removeEventListener('popstate', handlePopState);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -993,6 +1079,15 @@ onBeforeUnmount(() => {
 
     <!-- Authenticated Messenger Flow -->
     <div class="messenger-wrapper" v-else>
+      <div v-if="isOffline || ws.serverOffline.value" class="offline-banner" role="status">
+        {{ isOffline ? 'اتصال اینترنت برقرار نیست' : 'ارتباط با سرور قطع است؛ در حال تلاش مجدد...' }}
+      </div>
+      <div v-else-if="updateReady" class="update-banner" role="status">
+        <span>نسخه جدید برنامه آماده است</span>
+        <button type="button" class="update-banner-btn" @click="applyServiceWorkerUpdate">
+          به‌روزرسانی
+        </button>
+      </div>
       <CallManager
         :chat-list-open="chatListOpen"
         :current-conversation-id="currentConversationId"
@@ -1018,7 +1113,7 @@ onBeforeUnmount(() => {
           v-model:search-query="searchQuery"
           @open-profile="openProfileModal"
           @select-conversation="onSelectConversation"
-          @open-conversation-menu="(ev, c) => convs.openConversationMenu(ev, c)"
+          @open-conversation-menu="onOpenConversationMenu"
           @mark-read-conversation="onMarkConversationRead"
           @delete-conversation="onDeleteConversation"
           @close-conversation-menu="convs.closeConversationMenu"
@@ -1060,7 +1155,7 @@ onBeforeUnmount(() => {
           @start-call="onStartCall('audio')"
           @start-video-call="onStartCall('video')"
           @load-older="onLoadOlder"
-          @open-message-menu="(anchor, m) => msgs.openMessageContextMenu(anchor, m)"
+          @open-message-menu="onOpenMessageMenu"
           @close-message-menu="msgs.closeMessageContextMenu"
           @copy-message="onCopyMessage"
           @delete-message="onDeleteMessage"
