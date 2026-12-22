@@ -12,6 +12,7 @@ import ActiveCallBar from '@/components/call/ActiveCallBar.vue';
 import CallManager from '@/components/call/CallManager.vue';
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue';
 import VideoCallOverlay from '@/components/call/VideoCallOverlay.vue';
+import VoiceCallOverlay from '@/components/call/VoiceCallOverlay.vue';
 import { useCall } from '@/composables/useCall';
 import { useConfirm } from '@/composables/useConfirm';
 import { useToast } from '@/composables/useToast';
@@ -530,6 +531,83 @@ describe('Component Unit Tests', () => {
     });
   });
 
+  describe('VoiceCallOverlay.vue', () => {
+    it('renders voice call details and emits call controls', async () => {
+      const wrapper = mount(VoiceCallOverlay, {
+        props: {
+          activeCall: {
+            user_id: 10,
+            username: 'reza',
+            displayName: 'رضا',
+            callType: 'audio',
+          },
+          callDuration: '01:23',
+          connectionState: 'connected',
+          connectionQuality: 3,
+          isMuted: false,
+          isSpeaking: true,
+        },
+      });
+
+      expect(wrapper.text()).toContain('رضا');
+      expect(wrapper.text()).toContain('01:23');
+      expect(wrapper.find('.voice-avatar-wrap').classes()).toContain('is-speaking');
+
+      await wrapper.find('.voice-minimize-btn').trigger('click');
+      expect(wrapper.emitted('minimize')).toBeTruthy();
+
+      const ctrlBtns = wrapper.findAll('.voice-ctrl-btn');
+      expect(ctrlBtns.length).toBe(2);
+      await ctrlBtns[0].trigger('click');
+      await ctrlBtns[1].trigger('click');
+
+      expect(wrapper.emitted('toggle-mute')).toBeTruthy();
+      expect(wrapper.emitted('hangup')).toBeTruthy();
+    });
+
+    it('drives the voice meter from real mic level and hides it while muted', async () => {
+      const baseProps = {
+        activeCall: {
+          user_id: 10,
+          username: 'reza',
+          displayName: 'رضا',
+          callType: 'audio' as const,
+        },
+        callDuration: '01:23',
+        connectionState: 'connected' as const,
+        connectionQuality: 3 as const,
+        isSpeaking: false,
+      };
+
+      const silent = mount(VoiceCallOverlay, {
+        props: { ...baseProps, isMuted: false, micLevel: 0 },
+      });
+      const silentHeights = silent
+        .findAll('.voice-level-meter span')
+        .map((el) => parseInt(el.attributes('style')?.match(/height:\s*(\d+)px/)?.[1] || '0', 10));
+      expect(silentHeights.every((h) => h === 4)).toBe(true);
+      expect(silent.find('.voice-avatar-ring').exists()).toBe(false);
+
+      const loud = mount(VoiceCallOverlay, {
+        props: { ...baseProps, isMuted: false, isSpeaking: true, micLevel: 0.8 },
+      });
+      const loudHeights = loud
+        .findAll('.voice-level-meter span')
+        .map((el) => parseInt(el.attributes('style')?.match(/height:\s*(\d+)px/)?.[1] || '0', 10));
+      expect(loudHeights.some((h) => h > 15)).toBe(true);
+      expect(loud.find('.voice-avatar-ring').exists()).toBe(true);
+      expect(loud.find('.voice-avatar-wrap').classes()).toContain('is-speaking');
+
+      const muted = mount(VoiceCallOverlay, {
+        props: { ...baseProps, isMuted: true, isSpeaking: true, micLevel: 0.9 },
+      });
+      expect(muted.find('.voice-level-meter').exists()).toBe(false);
+      expect(muted.find('.voice-avatar-ring').exists()).toBe(false);
+      expect(muted.find('.voice-avatar-wrap').classes()).not.toContain('is-speaking');
+      expect(muted.text()).toContain('میکروفون شما قطع است');
+    });
+  });
+
   describe('CallManager.vue', () => {
     it('switches between VideoCallOverlay and ActiveCallBar on minimize and expand', async () => {
       const call = useCall();
@@ -557,6 +635,38 @@ describe('Component Unit Tests', () => {
 
         await wrapper.find('.btn-expand-video').trigger('click');
         expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
+      } finally {
+        call.activeCall.value = null;
+        wrapper.unmount();
+      }
+    });
+
+    it('shows VoiceCallOverlay for audio calls and minimizes to ActiveCallBar', async () => {
+      const call = useCall();
+      call.activeCall.value = {
+        user_id: 11,
+        username: 'sara',
+        displayName: 'سارا',
+        callType: 'audio',
+      };
+
+      const wrapper = mount(CallManager, {
+        props: {
+          chatListOpen: false,
+          currentConversationId: 11,
+        },
+      });
+
+      try {
+        expect(wrapper.find('.voice-call-overlay').exists()).toBe(true);
+        expect(wrapper.find('.active-call-bar').exists()).toBe(false);
+
+        await wrapper.find('.voice-minimize-btn').trigger('click');
+        expect(wrapper.find('.voice-call-overlay').exists()).toBe(false);
+        expect(wrapper.find('.active-call-bar').exists()).toBe(true);
+
+        await wrapper.find('.btn-expand-voice').trigger('click');
+        expect(wrapper.find('.voice-call-overlay').exists()).toBe(true);
       } finally {
         call.activeCall.value = null;
         wrapper.unmount();

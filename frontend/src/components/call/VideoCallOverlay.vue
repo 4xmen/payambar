@@ -38,10 +38,22 @@ const showRemoteFallback = computed(() => {
   return !props.remoteVideoStream || Boolean(props.remoteCameraOff);
 });
 
+const isWaitingForConnection = computed(() => {
+  return props.connectionState === 'connecting' && !props.callDuration;
+});
+
 const statusText = computed(() => {
   if (props.connectionState === 'reconnecting') return 'در حال اتصال مجدد...';
   if (props.callDuration) return props.callDuration;
   return 'در حال اتصال...';
+});
+
+const fallbackLabel = computed(() => {
+  if (props.remoteCameraOff) return 'دوربین مخاطب خاموش است';
+  if (props.connectionState === 'reconnecting') return 'در حال اتصال مجدد...';
+  if (isWaitingForConnection.value) return 'در حال اتصال...';
+  if (!props.remoteVideoStream) return 'در حال دریافت تصویر...';
+  return props.callDuration;
 });
 
 const isWeakSignal = computed(() => {
@@ -53,7 +65,9 @@ function bindVideoElement(elRef: Ref<HTMLVideoElement | null>, getStream: () => 
     [elRef, getStream],
     ([el, stream]) => {
       if (!el) return;
-      el.srcObject = stream;
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
+      }
       if (stream) {
         el.play().catch(() => {});
       }
@@ -77,15 +91,35 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
 <template>
   <div class="video-call-overlay" role="dialog" aria-modal="true" aria-label="تماس تصویری">
-    <div class="video-call-topbar">
+    <div class="video-call-ambient" aria-hidden="true"></div>
+
+    <header class="video-call-topbar">
       <div class="video-call-peer">
-        <span class="video-call-name">{{ activeCall.displayName || activeCall.username }}</span>
-        <span class="video-call-status" :class="{ 'is-poor': isWeakSignal }">{{ statusText }}</span>
-        <SignalBars
-          :connection-state="connectionState"
-          :connection-quality="connectionQuality"
-        />
+        <span class="video-call-peer-avatar" aria-hidden="true">
+          <img
+            v-if="activeCall.avatar_url"
+            :src="activeCall.avatar_url"
+            alt=""
+          />
+          <span v-else>{{ (activeCall.username || '?').charAt(0).toUpperCase() }}</span>
+        </span>
+        <div class="video-call-peer-meta">
+          <span class="video-call-name">{{ activeCall.displayName || activeCall.username }}</span>
+          <div class="video-call-sub">
+            <span
+              class="video-call-status"
+              :class="{ 'is-poor': isWeakSignal, 'is-connecting': isWaitingForConnection }"
+            >
+              {{ statusText }}
+            </span>
+            <SignalBars
+              :connection-state="connectionState"
+              :connection-quality="connectionQuality"
+            />
+          </div>
+        </div>
       </div>
+
       <button
         type="button"
         class="video-minimize-btn"
@@ -95,7 +129,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       >
         <CallIcon name="minimize" :size="18" />
       </button>
-    </div>
+    </header>
 
     <div class="video-call-stage">
       <video
@@ -107,23 +141,37 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         muted
       ></video>
 
-      <div v-if="showRemoteFallback" class="remote-video-fallback">
-        <div class="call-avatar video-fallback-avatar">
-          <img
-            v-if="activeCall.avatar_url"
-            :src="activeCall.avatar_url"
-            class="avatar-img"
-            alt="Avatar"
-          />
-          <span v-else>{{ (activeCall.username || '?').charAt(0).toUpperCase() }}</span>
+      <transition name="fade">
+        <div v-if="showRemoteFallback" class="remote-video-fallback">
+          <div class="video-fallback-avatar-wrap">
+            <span
+              v-if="isWaitingForConnection || connectionState === 'reconnecting'"
+              class="video-fallback-ring"
+              aria-hidden="true"
+            ></span>
+            <div class="call-avatar video-fallback-avatar">
+              <img
+                v-if="activeCall.avatar_url"
+                :src="activeCall.avatar_url"
+                class="avatar-img"
+                alt="Avatar"
+              />
+              <span v-else>{{ (activeCall.username || '?').charAt(0).toUpperCase() }}</span>
+            </div>
+          </div>
+          <p class="video-fallback-label">{{ fallbackLabel }}</p>
+          <p v-if="isWaitingForConnection" class="video-fallback-hint">
+            در حال برقراری ارتباط امن...
+          </p>
         </div>
-        <p class="video-fallback-label">
-          {{ remoteCameraOff ? 'دوربین مخاطب خاموش است' : statusText }}
-        </p>
-      </div>
+      </transition>
 
-      <div v-if="localStream && !isCameraOff" class="local-video-pip">
+      <div
+        class="local-video-pip"
+        :class="{ 'is-off': isCameraOff || !localStream }"
+      >
         <video
+          v-show="Boolean(localStream) && !isCameraOff"
           ref="localVideoRef"
           class="local-video-el"
           :class="{ mirrored: facingMode !== 'environment' }"
@@ -131,54 +179,72 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           playsinline
           muted
         ></video>
+        <div v-if="!localStream || isCameraOff" class="local-video-placeholder">
+          <span v-if="!localStream" class="local-video-spinner" aria-hidden="true"></span>
+          <CallIcon v-else :name="isCameraOff ? 'video-off' : 'video'" :size="20" />
+        </div>
+        <span v-if="isCameraOff" class="local-video-chip">دوربین خاموش</span>
       </div>
     </div>
 
-    <div class="video-call-controls">
-      <button
-        type="button"
-        class="video-ctrl-btn"
-        :class="{ 'is-off': isMuted }"
-        :aria-label="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
-        :title="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
-        @click="emit('toggle-mute')"
-      >
-        <CallIcon :name="isMuted ? 'mic-off' : 'mic'" :size="22" />
-      </button>
+    <footer class="video-call-controls">
+      <div class="video-controls-dock">
+        <div class="video-ctrl-item">
+          <button
+            type="button"
+            class="video-ctrl-btn"
+            :class="{ 'is-off': isMuted }"
+            :aria-label="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
+            :title="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
+            @click="emit('toggle-mute')"
+          >
+            <CallIcon :name="isMuted ? 'mic-off' : 'mic'" :size="22" />
+          </button>
+          <span class="video-ctrl-label">{{ isMuted ? 'بی‌صدا' : 'میکروفون' }}</span>
+        </div>
 
-      <button
-        type="button"
-        class="video-ctrl-btn"
-        :class="{ 'is-off': isCameraOff }"
-        :aria-label="isCameraOff ? 'روشن کردن دوربین' : 'خاموش کردن دوربین'"
-        :title="isCameraOff ? 'روشن کردن دوربین' : 'خاموش کردن دوربین'"
-        @click="emit('toggle-camera')"
-      >
-        <CallIcon :name="isCameraOff ? 'video-off' : 'video'" :size="22" />
-      </button>
+        <div class="video-ctrl-item">
+          <button
+            type="button"
+            class="video-ctrl-btn"
+            :class="{ 'is-off': isCameraOff }"
+            :aria-label="isCameraOff ? 'روشن کردن دوربین' : 'خاموش کردن دوربین'"
+            :title="isCameraOff ? 'روشن کردن دوربین' : 'خاموش کردن دوربین'"
+            @click="emit('toggle-camera')"
+          >
+            <CallIcon :name="isCameraOff ? 'video-off' : 'video'" :size="22" />
+          </button>
+          <span class="video-ctrl-label">{{ isCameraOff ? 'دوربین خاموش' : 'دوربین' }}</span>
+        </div>
 
-      <button
-        v-if="hasMultipleCameras"
-        type="button"
-        class="video-ctrl-btn"
-        :disabled="isCameraOff"
-        aria-label="تغییر دوربین"
-        title="تغییر دوربین"
-        @click="emit('switch-camera')"
-      >
-        <CallIcon name="switch-camera" :size="22" />
-      </button>
+        <div v-if="hasMultipleCameras" class="video-ctrl-item">
+          <button
+            type="button"
+            class="video-ctrl-btn"
+            :disabled="isCameraOff"
+            aria-label="تغییر دوربین"
+            title="تغییر دوربین"
+            @click="emit('switch-camera')"
+          >
+            <CallIcon name="switch-camera" :size="22" />
+          </button>
+          <span class="video-ctrl-label">چرخش دوربین</span>
+        </div>
 
-      <button
-        type="button"
-        class="video-ctrl-btn is-hangup"
-        aria-label="قطع تماس"
-        title="قطع تماس"
-        @click="emit('hangup')"
-      >
-        <CallIcon name="hangup" :size="22" />
-      </button>
-    </div>
+        <div class="video-ctrl-item">
+          <button
+            type="button"
+            class="video-ctrl-btn is-hangup"
+            aria-label="قطع تماس"
+            title="قطع تماس"
+            @click="emit('hangup')"
+          >
+            <CallIcon name="hangup" :size="22" />
+          </button>
+          <span class="video-ctrl-label">قطع تماس</span>
+        </div>
+      </div>
+    </footer>
   </div>
 </template>
 
@@ -186,22 +252,37 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 .video-call-overlay {
   position: fixed;
   inset: 0;
-  z-index: 350;
-  background: #0b1120;
+  z-index: 1200;
+  background:
+    radial-gradient(90% 60% at 50% 0%, #1b2740 0%, rgba(11, 17, 32, 0) 60%),
+    #080d17;
   color: #ffffff;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.video-call-ambient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(45% 35% at 85% 15%, rgba(59, 130, 246, 0.16) 0%, transparent 70%),
+    radial-gradient(45% 35% at 12% 82%, rgba(34, 197, 94, 0.12) 0%, transparent 70%);
 }
 
 .video-call-topbar {
+  position: relative;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.85rem 1.25rem;
-  background: linear-gradient(180deg, rgba(11, 17, 32, 0.85) 0%, rgba(11, 17, 32, 0) 100%);
-  z-index: 2;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: linear-gradient(180deg, rgba(5, 9, 18, 0.8) 0%, rgba(5, 9, 18, 0) 100%);
 }
 
 .video-call-peer {
@@ -211,48 +292,96 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   min-width: 0;
 }
 
-.video-call-name {
-  font-size: 1rem;
+.video-call-peer-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #334155, #1e293b);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9375rem;
   font-weight: 700;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.video-call-peer-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.video-call-peer-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.video-call-name {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+
+.video-call-sub {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.video-call-status {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.82);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.video-call-status {
-  font-size: 0.8125rem;
-  background: rgba(255, 255, 255, 0.16);
-  padding: 0.15rem 0.6rem;
-  border-radius: var(--radius-full);
-  font-variant-numeric: tabular-nums;
+.video-call-status.is-connecting {
+  color: rgba(255, 255, 255, 0.65);
 }
 
 .video-call-status.is-poor {
-  background: rgba(239, 68, 68, 0.28);
-  color: #fecaca;
+  color: #fca5a5;
 }
 
 .video-minimize-btn {
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-full);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.15s ease;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
 .video-minimize-btn:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.video-minimize-btn:active {
+  transform: scale(0.94);
 }
 
 .video-call-stage {
   position: relative;
+  z-index: 1;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -264,8 +393,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 .remote-video-el {
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  background: #0b1120;
+  object-fit: cover;
+  background: #080d17;
 }
 
 .remote-video-fallback {
@@ -277,29 +406,90 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   padding: 1.5rem;
 }
 
+.video-fallback-avatar-wrap {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .video-fallback-avatar {
-  width: 96px;
-  height: 96px;
-  font-size: 2.25rem;
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.5rem;
+  font-weight: 700;
+  color: #ffffff;
+  overflow: hidden;
+  background: linear-gradient(145deg, #2d3d5c, #1a2438);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.9);
+}
+
+.video-fallback-avatar .avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+
+.video-fallback-ring {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 2px solid rgba(74, 222, 128, 0.45);
+  animation: videoConnectRing 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+  pointer-events: none;
+}
+
+@keyframes videoConnectRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
 }
 
 .video-fallback-label {
   font-size: 0.9375rem;
-  color: rgba(255, 255, 255, 0.78);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.video-fallback-hint {
+  margin-top: -0.65rem;
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .local-video-pip {
   position: absolute;
   bottom: 1rem;
   right: 1rem;
-  width: 120px;
-  height: 168px;
-  border-radius: var(--radius-md);
+  width: 116px;
+  height: 164px;
+  border-radius: 16px;
   overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  box-shadow: var(--shadow-2xl);
-  background: #1e293b;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.85);
+  background: #162033;
   z-index: 3;
+  transition: border-color 0.2s ease;
+}
+
+.local-video-pip.is-off {
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .local-video-el {
@@ -312,61 +502,161 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   transform: scaleX(-1);
 }
 
-.video-call-controls {
+.local-video-placeholder {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1rem;
-  padding: 1.15rem 1.25rem 1.5rem;
-  background: linear-gradient(0deg, rgba(11, 17, 32, 0.9) 0%, rgba(11, 17, 32, 0) 100%);
-  z-index: 2;
+  color: rgba(255, 255, 255, 0.6);
+  background: linear-gradient(160deg, #1d2941, #101827);
+}
+
+.local-video-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-top-color: rgba(255, 255, 255, 0.85);
+  animation: callSpin 0.8s linear infinite;
+}
+
+.local-video-chip {
+  position: absolute;
+  bottom: 0.4rem;
+  left: 0.4rem;
+  right: 0.4rem;
+  padding: 0.15rem 0.3rem;
+  border-radius: 6px;
+  background: rgba(5, 9, 18, 0.75);
+  font-size: 0.5625rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-call-controls {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1rem 1.1rem;
+}
+
+.video-controls-dock {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.75rem 0.9rem 0.65rem;
+  border-radius: 26px;
+  background: rgba(17, 25, 40, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.video-ctrl-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 64px;
 }
 
 .video-ctrl-btn {
   width: 52px;
   height: 52px;
-  border-radius: var(--radius-full);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.1s ease;
+  transition: background 0.15s ease, transform 0.1s ease, color 0.15s ease;
 }
 
 .video-ctrl-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.26);
-  transform: scale(1.05);
+  background: rgba(255, 255, 255, 0.2);
+  transform: translateY(-1px);
+}
+
+.video-ctrl-btn:active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .video-ctrl-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .video-ctrl-btn.is-off {
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   color: #0f172a;
 }
 
 .video-ctrl-btn.is-hangup {
-  background: var(--danger);
+  background: linear-gradient(145deg, #ef4444, #dc2626);
   border-color: transparent;
   color: #ffffff;
+  box-shadow: 0 10px 24px -8px rgba(220, 38, 38, 0.7);
 }
 
 .video-ctrl-btn.is-hangup:hover {
-  background: var(--danger-hover);
+  background: linear-gradient(145deg, #f05252, #b91c1c);
+}
+
+.video-ctrl-label {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+  line-height: 1.2;
 }
 
 @media (max-width: 640px) {
   .local-video-pip {
-    width: 96px;
-    height: 136px;
-    bottom: 0.75rem;
-    right: 0.75rem;
+    width: 92px;
+    height: 130px;
+    bottom: 0.6rem;
+    right: 0.6rem;
+    border-radius: 14px;
+  }
+
+  .video-controls-dock {
+    gap: 0.1rem;
+    padding: 0.65rem 0.55rem 0.55rem;
+    width: min(100%, 360px);
+    justify-content: space-around;
+  }
+
+  .video-ctrl-item {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .video-ctrl-btn {
+    width: 48px;
+    height: 48px;
+  }
+
+  .video-ctrl-label {
+    font-size: 0.625rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .video-fallback-ring,
+  .local-video-spinner {
+    animation: none;
+    opacity: 0.4;
   }
 }
 </style>

@@ -1568,15 +1568,17 @@ dialog.modal[open] .confirm-modal-card {
 
 /* Active Call Bar */
 .active-call-bar {
-    background: var(--ink);
+    background: linear-gradient(120deg, #101827 0%, #1b2840 100%);
     color: #ffffff;
-    padding: 0.5rem 1rem;
+    padding: 0.5rem 0.9rem;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 0.75rem;
     position: relative;
     z-index: 250;
-    box-shadow: var(--shadow-md);
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.55);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     flex-shrink: 0;
     cursor: pointer;
     user-select: none;
@@ -1585,32 +1587,70 @@ dialog.modal[open] .confirm-modal-card {
 .active-call-info {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    font-size: 0.875rem;
-    font-weight: 500;
+    gap: 0.6rem;
+    min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+}
+
+.active-call-avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #3a4d72, #1d2940);
+    border: 1.5px solid rgba(255, 255, 255, 0.2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: #ffffff;
+    overflow: hidden;
+    flex-shrink: 0;
+    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.active-call-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.active-call-avatar.is-speaking {
+    border-color: rgba(74, 222, 128, 0.85);
+    box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.22);
+}
+
+.active-call-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
     min-width: 0;
 }
 
 .active-call-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    line-height: 1.3;
 }
 
-.pulse-icon {
-    color: var(--online);
-    animation: pulse 1.5s infinite;
-    font-size: 0.75rem;
-    flex-shrink: 0;
-    transition: transform 0.12s ease, text-shadow 0.12s ease;
+.active-call-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
 }
 
-.pulse-icon.is-speaking {
-    transform: scale(1.35);
-    text-shadow: 0 0 8px var(--online);
+.active-call-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.58);
+    white-space: nowrap;
 }
 
 @keyframes pulse {
@@ -1620,28 +1660,31 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 .call-timer-badge {
-    background: rgba(255, 255, 255, 0.18);
-    padding: 0.15rem 0.55rem;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 0.05rem 0.5rem;
     border-radius: var(--radius-full);
-    font-size: 0.75rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.4px;
     flex-shrink: 0;
+    color: rgba(255, 255, 255, 0.92);
 }
 
 .active-call-actions {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.4rem;
     flex-shrink: 0;
 }
 
 .btn-mute-call {
-    background: rgba(255, 255, 255, 0.15);
+    background: rgba(255, 255, 255, 0.1);
     color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    width: 32px;
-    height: 32px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    width: 34px;
+    height: 34px;
     padding: 0;
     border-radius: var(--radius-full);
     cursor: pointer;
@@ -1652,7 +1695,7 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 .btn-mute-call:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.2);
     transform: scale(1.05);
 }
 
@@ -1662,7 +1705,7 @@ dialog.modal[open] .confirm-modal-card {
 
 .btn-mute-call.is-muted {
     background: var(--danger);
-    border-color: rgba(255, 255, 255, 0.25);
+    border-color: rgba(255, 255, 255, 0.2);
     color: #ffffff;
 }
 
@@ -1670,52 +1713,102 @@ dialog.modal[open] .confirm-modal-card {
     background: var(--danger-hover);
 }
 
-.btn-return-call {
-    background: rgba(255, 255, 255, 0.15);
+.btn-return-call,
+.btn-expand-video,
+.btn-expand-voice {
+    background: rgba(255, 255, 255, 0.1);
     color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    padding: 0.35rem 0.75rem;
-    border-radius: var(--radius-sm);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    padding: 0.35rem 0.65rem;
+    border-radius: var(--radius-full);
     cursor: pointer;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    transition: background 0.15s ease;
+    font-family: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    white-space: nowrap;
+    transition: background 0.15s ease, transform 0.1s ease;
 }
 
-.btn-return-call:hover {
-    background: rgba(255, 255, 255, 0.25);
+.btn-expand-video,
+.btn-expand-voice {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.26);
 }
 
-.btn-expand-video {
-    background: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    padding: 0.35rem 0.75rem;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    transition: background 0.15s ease;
+.btn-return-call:hover,
+.btn-expand-video:hover,
+.btn-expand-voice:hover {
+    background: rgba(255, 255, 255, 0.26);
 }
 
-.btn-expand-video:hover {
-    background: rgba(255, 255, 255, 0.3);
+.btn-return-call:active,
+.btn-expand-video:active,
+.btn-expand-voice:active,
+.btn-hangup:active {
+    transform: scale(0.96);
 }
 
 .btn-hangup {
-    background: var(--danger);
+    background: linear-gradient(145deg, #ef4444, #dc2626);
     color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    padding: 0.35rem 0.85rem;
-    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-full);
     cursor: pointer;
-    font-size: 0.8125rem;
+    font-family: inherit;
+    font-size: 0.75rem;
     font-weight: 600;
-    transition: background 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    white-space: nowrap;
+    transition: background 0.15s ease, transform 0.1s ease;
+    box-shadow: 0 6px 14px -6px rgba(220, 38, 38, 0.65);
 }
 
 .btn-hangup:hover {
-    background: var(--danger-hover);
+    background: linear-gradient(145deg, #f05252, #b91c1c);
+}
+
+@media (max-width: 640px) {
+    .active-call-bar {
+        padding: 0.45rem 0.65rem;
+        gap: 0.4rem;
+    }
+
+    .active-call-kind {
+        display: none;
+    }
+
+    .active-call-actions {
+        gap: 0.3rem;
+    }
+
+    .btn-return-call,
+    .btn-expand-video,
+    .btn-expand-voice,
+    .btn-hangup {
+        padding: 0.32rem 0.55rem;
+        font-size: 0.6875rem;
+    }
+
+    .btn-expand-video span,
+    .btn-expand-voice span,
+    .btn-hangup span {
+        display: none;
+    }
+
+    .btn-expand-video,
+    .btn-expand-voice,
+    .btn-hangup {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        justify-content: center;
+    }
 }
 
 .messages-container {
@@ -2612,84 +2705,194 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 /* ==========================================================================
-   CALL SCREENS & MODALS
+   CALL REQUEST CARDS (INCOMING / OUTGOING)
    ========================================================================== */
+.modal.call-request-backdrop {
+    background: rgba(4, 8, 16, 0.62);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
 .incoming-call-modal {
-    background: var(--surface);
-    padding: 2rem 1.5rem;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-2xl);
+    position: relative;
+    width: min(400px, 92vw);
+    max-width: 400px;
+    max-height: min(92dvh, 760px);
+    padding: 1.65rem 1.5rem 1.45rem;
+    border-radius: 28px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background:
+        radial-gradient(120% 85% at 50% 0%, rgba(34, 197, 94, 0.16) 0%, rgba(34, 197, 94, 0) 55%),
+        linear-gradient(165deg, #1a2334 0%, #0c1220 100%);
+    box-shadow:
+        0 32px 80px -20px rgba(0, 0, 0, 0.75),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color: #ffffff;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 1.25rem;
+    gap: 1rem;
     text-align: center;
-    width: min(380px, 92vw);
+    overflow: hidden;
+}
+
+.incoming-call-modal > :not(.call-card-glow) {
+    position: relative;
+    z-index: 1;
+}
+
+.call-card-glow {
+    position: absolute;
+    top: -140px;
+    left: 50%;
+    width: 320px;
+    height: 320px;
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(34, 197, 94, 0.28) 0%, rgba(34, 197, 94, 0) 68%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.call-card-glow--outgoing {
+    background: radial-gradient(circle, rgba(59, 130, 246, 0.26) 0%, rgba(59, 130, 246, 0) 68%);
+}
+
+.call-type-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.85rem;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.82);
+    letter-spacing: 0.1px;
+}
+
+.call-type-pill .icon-svg {
+    color: #4ade80;
 }
 
 .call-avatar-wrapper {
     position: relative;
-    width: 80px;
-    height: 80px;
+    width: 104px;
+    height: 104px;
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
 }
 
-.call-avatar-pulse {
+.call-avatar-wrapper--lg {
+    width: 128px;
+    height: 128px;
+    margin: 0.2rem 0;
+}
+
+.call-avatar-ring {
     position: absolute;
-    inset: -6px;
-    border-radius: var(--radius-full);
-    border: 2px solid var(--online);
-    opacity: 0;
+    inset: 0;
+    border-radius: 50%;
+    border: 2px solid rgba(74, 222, 128, 0.42);
+    animation: callRipple 2.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
     pointer-events: none;
 }
 
-.call-avatar-pulse.pulse-active,
-.call-avatar-pulse.pulse-incoming {
-    animation: callRipple 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+.call-avatar-ring--delayed {
+    animation-delay: 1.3s;
 }
 
-@keyframes callRipple {
-    0% {
-        transform: scale(0.9);
-        opacity: 0.8;
-    }
-    50% {
-        opacity: 0.4;
-    }
-    100% {
-        transform: scale(1.45);
-        opacity: 0;
-    }
+.call-avatar-ring--paused {
+    animation: none;
+    opacity: 0.18;
 }
 
-.call-avatar {
-    width: 72px;
-    height: 72px;
-    border-radius: var(--radius-full);
-    background: var(--avatar-bg);
-    color: var(--avatar-text);
+.incoming-call-modal .call-avatar {
+    position: relative;
+    z-index: 1;
+    width: 94px;
+    height: 94px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #35456a, #1c2639);
+    color: #ffffff;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.75rem;
+    font-size: 2.35rem;
     font-weight: 700;
     overflow: hidden;
-    box-shadow: var(--shadow-md);
-    border: 2px solid var(--avatar-border);
+    box-shadow: 0 22px 50px -18px rgba(0, 0, 0, 0.85);
+    border: 2px solid rgba(255, 255, 255, 0.22);
 }
 
-.call-info h3 {
-    font-size: 1.1875rem;
+.incoming-call-modal .call-avatar--lg {
+    width: 104px;
+    height: 104px;
+}
+
+.incoming-call-modal .call-avatar .avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.call-type-badge {
+    position: absolute;
+    z-index: 2;
+    bottom: 8px;
+    inset-inline-end: 8px;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #22c55e, #16a34a);
+    border: 3px solid #111a2b;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    box-shadow: 0 8px 18px -6px rgba(34, 197, 94, 0.65);
+}
+
+.call-type-badge--outgoing {
+    background: linear-gradient(145deg, #3b82f6, #2563eb);
+    box-shadow: 0 8px 18px -6px rgba(37, 99, 235, 0.65);
+}
+
+.call-info {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.call-info h3,
+.call-peer-name {
+    font-size: 1.375rem;
     font-weight: 700;
-    color: var(--ink);
-    margin-bottom: 0.35rem;
+    color: #ffffff;
+    margin: 0;
+    line-height: 1.35;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .call-info p {
+    margin: 0;
     font-size: 0.875rem;
-    color: var(--muted);
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.call-info .call-handle {
+    font-size: 0.8125rem;
+    color: rgba(255, 255, 255, 0.48);
+    letter-spacing: 0.2px;
 }
 
 .call-status-calling,
@@ -2697,23 +2900,24 @@ dialog.modal[open] .confirm-modal-card {
 .call-status-incoming {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: 0.9375rem;
-    font-weight: 500;
+    justify-content: center;
+    gap: 0.45rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    margin-top: 0.4rem !important;
 }
 
 .call-status-calling {
-    color: var(--muted);
+    color: rgba(255, 255, 255, 0.65) !important;
+    font-weight: 500 !important;
 }
 
 .call-status-ringing {
-    color: var(--online);
-    font-weight: 600;
+    color: #4ade80 !important;
 }
 
 .call-status-incoming {
-    color: var(--online);
-    font-weight: 600;
+    color: #4ade80 !important;
 }
 
 .status-dot {
@@ -2721,58 +2925,188 @@ dialog.modal[open] .confirm-modal-card {
     height: 8px;
     border-radius: 50%;
     display: inline-block;
+    flex-shrink: 0;
 }
 
 .calling-dot {
-    background: var(--muted);
+    background: rgba(255, 255, 255, 0.55);
     animation: pulse 1.5s infinite;
 }
 
 .ringing-dot {
-    background: var(--online);
-    box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
-    animation: pulse 1s infinite;
+    background: #4ade80;
+    box-shadow: 0 0 8px rgba(74, 222, 128, 0.75);
+    animation: pulse 1.1s infinite;
 }
 
 .call-actions {
     display: flex;
-    gap: 0.75rem;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2.25rem;
     width: 100%;
+    margin-top: 0.4rem;
 }
 
-.call-actions button {
-    flex: 1;
-    padding: 0.75rem 1rem;
-    border-radius: var(--radius-sm);
+.call-actions--single {
+    gap: 0;
+}
+
+.call-action-btn {
+    background: transparent;
     border: none;
-    cursor: pointer;
-    font-weight: 600;
-    font-size: 0.9375rem;
+    padding: 0.25rem;
     display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.8);
+    -webkit-tap-highlight-color: transparent;
+}
+
+.call-action-icon {
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
-    transition: opacity 0.15s ease, transform 0.1s ease;
-    box-shadow: var(--shadow-sm);
-}
-
-.call-actions button:hover {
-    opacity: 0.92;
-    transform: translateY(-1px);
-}
-
-.call-actions button:active {
-    transform: translateY(0);
-}
-
-.btn-accept {
-    background: var(--online);
     color: #ffffff;
+    transition: transform 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease;
 }
 
-.btn-decline {
-    background: var(--danger);
-    color: #ffffff;
+.btn-accept .call-action-icon {
+    background: linear-gradient(145deg, #22c55e, #16a34a);
+    box-shadow:
+        0 12px 26px -8px rgba(34, 197, 94, 0.65),
+        inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    animation: acceptPulse 2.2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+.btn-decline .call-action-icon {
+    background: linear-gradient(145deg, #ef4444, #dc2626);
+    box-shadow:
+        0 12px 26px -8px rgba(220, 38, 38, 0.6),
+        inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.call-action-btn:hover .call-action-icon,
+.call-action-btn:focus-visible .call-action-icon {
+    transform: translateY(-2px) scale(1.04);
+    filter: brightness(1.06);
+}
+
+.call-action-btn:active .call-action-icon {
+    transform: scale(0.95);
+}
+
+.call-action-btn:focus-visible {
+    outline: none;
+}
+
+.call-action-btn:focus-visible .call-action-icon {
+    outline: 2px solid rgba(255, 255, 255, 0.75);
+    outline-offset: 3px;
+}
+
+.call-action-label {
+    line-height: 1.2;
+}
+
+.call-cancel-btn .call-action-icon {
+    width: 58px;
+    height: 58px;
+}
+
+.call-spinner {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, 0.2);
+    border-top-color: rgba(255, 255, 255, 0.9);
+    animation: callSpin 0.8s linear infinite;
+}
+
+@keyframes callRipple {
+    0% {
+        transform: scale(0.9);
+        opacity: 0.85;
+    }
+    60% {
+        opacity: 0.25;
+    }
+    100% {
+        transform: scale(1.32);
+        opacity: 0;
+    }
+}
+
+@keyframes acceptPulse {
+    0%,
+    100% {
+        box-shadow:
+            0 12px 26px -8px rgba(34, 197, 94, 0.65),
+            0 0 0 0 rgba(34, 197, 94, 0.42),
+            inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+    55% {
+        box-shadow:
+            0 12px 26px -8px rgba(34, 197, 94, 0.65),
+            0 0 0 12px rgba(34, 197, 94, 0),
+            inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+}
+
+@keyframes callSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (max-width: 440px) {
+    .incoming-call-modal {
+        padding: 1.35rem 1.1rem 1.15rem;
+        gap: 0.8rem;
+        border-radius: 24px;
+    }
+
+    .call-avatar-wrapper--lg {
+        width: 110px;
+        height: 110px;
+        margin: 0.1rem 0;
+    }
+
+    .incoming-call-modal .call-avatar {
+        width: 84px;
+        height: 84px;
+        font-size: 2rem;
+    }
+
+    .incoming-call-modal .call-avatar--lg {
+        width: 92px;
+        height: 92px;
+    }
+
+    .call-actions {
+        gap: 1.75rem;
+    }
+
+    .call-action-icon {
+        width: 56px;
+        height: 56px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .call-avatar-ring,
+    .btn-accept .call-action-icon,
+    .call-spinner {
+        animation: none;
+    }
 }
 
 /* ==========================================================================
@@ -3355,6 +3689,16 @@ dialog.modal[open] .confirm-modal-card {
 .call-bar-leave-to {
     transform: translateY(-100%);
     opacity: 0;
+}
+
+.call-screen-enter-active,
+.call-screen-leave-active {
+    transition: opacity 0.2s var(--ease-out), transform 0.26s var(--ease-out);
+}
+.call-screen-enter-from,
+.call-screen-leave-to {
+    opacity: 0;
+    transform: scale(1.02);
 }
 
 .call-modal-enter-active,

@@ -5,6 +5,7 @@ import ActiveCallBar from './ActiveCallBar.vue';
 import IncomingCallModal from './IncomingCallModal.vue';
 import OutgoingCallModal from './OutgoingCallModal.vue';
 import VideoCallOverlay from './VideoCallOverlay.vue';
+import VoiceCallOverlay from './VoiceCallOverlay.vue';
 
 defineProps<{
   chatListOpen: boolean;
@@ -31,23 +32,27 @@ const {
   facingMode,
   hasMultipleCameras,
   isSpeaking,
+  micLevel,
 } = call;
 
 const isVideoMinimized = ref(false);
+const isAudioMinimized = ref(false);
 
 watch(
   () => activeCall.value,
   () => {
     isVideoMinimized.value = false;
+    isAudioMinimized.value = false;
   }
 );
 </script>
 
 <template>
   <template v-if="activeCall">
-    <transition name="fade">
+    <transition name="call-screen">
       <VideoCallOverlay
         v-if="activeCall.callType === 'video' && !isVideoMinimized"
+        key="video-overlay"
         :active-call="activeCall"
         :local-stream="localStream"
         :remote-video-stream="remoteVideoStream"
@@ -65,11 +70,28 @@ watch(
         @toggle-camera="call.toggleCamera"
         @switch-camera="call.switchCamera"
       />
+      <VoiceCallOverlay
+        v-else-if="activeCall.callType === 'audio' && !isAudioMinimized"
+        key="voice-overlay"
+        :active-call="activeCall"
+        :call-duration="callDuration"
+        :connection-state="callConnectionState"
+        :connection-quality="connectionQuality"
+        :is-muted="isMuted"
+        :is-speaking="isSpeaking"
+        :mic-level="micLevel"
+        @minimize="isAudioMinimized = true"
+        @hangup="call.endCall({ isInitiator: true })"
+        @toggle-mute="call.toggleMute"
+      />
     </transition>
 
     <transition name="call-bar">
       <ActiveCallBar
-        v-if="activeCall.callType !== 'video' || isVideoMinimized"
+        v-if="
+          (activeCall.callType === 'video' && isVideoMinimized) ||
+          (activeCall.callType === 'audio' && isAudioMinimized)
+        "
         :active-call="activeCall"
         :call-duration="callDuration"
         :connection-state="callConnectionState"
@@ -80,6 +102,7 @@ watch(
         :is-speaking="isSpeaking"
         @return-to-chat="emit('return-to-chat')"
         @expand-video="isVideoMinimized = false"
+        @expand-voice="isAudioMinimized = false"
         @hangup="call.endCall({ isInitiator: true })"
         @toggle-mute="call.toggleMute"
       />

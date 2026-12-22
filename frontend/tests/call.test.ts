@@ -663,6 +663,85 @@ describe('useCall', () => {
     expect(replaceTrackMock).toHaveBeenCalledWith(backVideo);
   });
 
+  it('switches to the active call screen immediately when accepting and ignores duplicate accept taps', async () => {
+    const audioTrack = new MockTrack('audio');
+    const videoTrack = new MockTrack('video');
+    let resolveMedia: (stream: MockMediaStream) => void = () => {};
+    const mediaPromise = new Promise<MockMediaStream>((resolve) => {
+      resolveMedia = resolve;
+    });
+    const getUserMedia = vi.fn().mockReturnValue(mediaPromise);
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]) },
+    });
+
+    const call = useCall();
+    const sendWs = vi.fn();
+    call.configureCallTransport({ sendWsMessage: sendWs });
+    call.setIncomingCall({
+      sender_id: 99,
+      username: 'reza',
+      offer: { type: 'offer', sdp: 'sdp' },
+      callType: 'video',
+    });
+
+    const acceptPromise = call.acceptCall();
+    // Active call screen is entered synchronously; no frozen incoming modal.
+    expect(call.incomingCall.value).toBeNull();
+    expect(call.activeCall.value?.user_id).toBe(99);
+    expect(call.activeCall.value?.callType).toBe('video');
+    expect(call.callConnectionState.value).toBe('connecting');
+
+    // Double tap while media is pending must not start a second session.
+    await call.acceptCall();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(sendWs).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'call_answer' })
+    );
+
+    resolveMedia(new MockMediaStream([audioTrack, videoTrack]));
+    await acceptPromise;
+
+    expect(sendWs).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'call_answer', receiver_id: 99 })
+    );
+  });
+
+  it('cancels an in-flight accept cleanly when the call ends before media resolves', async () => {
+    const audioTrack = new MockTrack('audio');
+    const videoTrack = new MockTrack('video');
+    let resolveMedia: (stream: MockMediaStream) => void = () => {};
+    const mediaPromise = new Promise<MockMediaStream>((resolve) => {
+      resolveMedia = resolve;
+    });
+    const getUserMedia = vi.fn().mockReturnValue(mediaPromise);
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]) },
+    });
+
+    const call = useCall();
+    const sendWs = vi.fn();
+    call.configureCallTransport({ sendWsMessage: sendWs });
+    call.setIncomingCall({
+      sender_id: 55,
+      username: 'mina',
+      offer: { type: 'offer', sdp: 'sdp' },
+      callType: 'video',
+    });
+
+    const acceptPromise = call.acceptCall();
+    call.endCall({ isInitiator: true });
+    resolveMedia(new MockMediaStream([audioTrack, videoTrack]));
+    await acceptPromise;
+
+    expect(audioTrack.stopped).toBe(true);
+    expect(videoTrack.stopped).toBe(true);
+    expect(call.activeCall.value).toBeNull();
+    expect(sendWs).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'call_answer' })
+    );
+  });
+
   it('restores previous camera and keeps facingMode if fallback returns same camera', async () => {
     const audioTrack = new MockTrack('audio');
     const frontVideo = new MockTrack('video', { deviceId: 'cam-front', facingMode: 'user' });

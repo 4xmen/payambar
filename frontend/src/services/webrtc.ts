@@ -51,15 +51,20 @@ export function cleanupMediaSession(): void {
 
 export async function dismissCallNotification(): Promise<void> {
   try {
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.ready;
-      const notifications = await reg.getNotifications();
-      notifications.forEach((n) => {
-        if (n.tag?.startsWith('call-') || n.tag?.startsWith('incoming-call')) {
-          n.close();
-        }
-      });
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
     }
+    const ready = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+    ]);
+    if (!ready) return;
+    const notifications = await ready.getNotifications();
+    notifications.forEach((n) => {
+      if (n.tag?.startsWith('call-') || n.tag?.startsWith('incoming-call')) {
+        n.close();
+      }
+    });
   } catch {
   }
 }

@@ -54,14 +54,17 @@ const remoteCameraOff = ref<boolean>(false);
 const facingMode = ref<CameraFacingMode>('user');
 const hasMultipleCameras = ref<boolean>(false);
 const isSpeaking = ref<boolean>(false);
+const micLevel = ref<number>(0);
 const callConnectionState = ref<CallConnectionState>('connecting');
 const connectionQuality = ref<ConnectionQualityLevel>(0);
 const callDuration = ref<string>('');
+const isAcceptingCall = ref<boolean>(false);
 
 let sendWsMessageFn: SendWsMessage | undefined;
 let saveCallLogFn: SaveCallLog | undefined;
 let isWsConnectedFn: IsWsConnected | undefined;
 let getAuthTokenFn: GetAuthToken | undefined;
+let callSessionVersion = 0;
 let callTimer: ReturnType<typeof setInterval> | null = null;
 let callStartTime: number | null = null;
 let wakeLockSentinel: any = null;
@@ -200,6 +203,8 @@ export function useCall() {
       micMonitor.stop();
       micMonitor = null;
     }
+    isSpeaking.value = false;
+    micLevel.value = 0;
   }
 
   function resetMediaState() {
@@ -209,6 +214,8 @@ export function useCall() {
     facingMode.value = 'user';
     hasMultipleCameras.value = false;
     isSwitchingCamera = false;
+    isSpeaking.value = false;
+    micLevel.value = 0;
   }
 
   function sendMediaState(targetUserId?: number) {
@@ -224,6 +231,8 @@ export function useCall() {
   }
 
   function endCall({ isInitiator = true }: { isInitiator?: boolean } = {}) {
+    callSessionVersion += 1;
+    isAcceptingCall.value = false;
     clearCallTimeouts();
     recovery.reset();
     stopMicMonitor();
@@ -345,6 +354,7 @@ export function useCall() {
     isMuted.value = nextState;
     if (nextState) {
       isSpeaking.value = false;
+      micLevel.value = 0;
     }
     return isMuted.value;
   }
@@ -495,12 +505,20 @@ export function useCall() {
     };
   }
 
-  async function prepareCallSession(callType: CallMediaType, peerId: number) {
+  async function prepareCallSession(
+    callType: CallMediaType,
+    peerId: number,
+    isCancelled?: () => boolean
+  ) {
     prepareRemoteAudioElement();
     const [, media] = await Promise.all([
       ensureIceServers(),
       acquireCallMedia(callType, facingMode.value),
     ]);
+    if (isCancelled?.()) {
+      media.stream.getTracks().forEach((t) => t.stop());
+      return null;
+    }
     hasMultipleCameras.value = media.hasMultipleCameras;
     localStream.value = media.stream;
     stopMicMonitor();
@@ -509,8 +527,11 @@ export function useCall() {
       onSpeakingChange: (speaking) => {
         isSpeaking.value = speaking;
       },
+      onLevelChange: (level) => {
+        micLevel.value = isMuted.value ? 0 : level;
+      },
     });
-    await acquireWakeLock();
+    void acquireWakeLock();
     setupPeerConnection(peerId);
     media.stream.getTracks().forEach((track) => {
       peerConnection.value?.addTrack(track, media.stream);
@@ -536,6 +557,10 @@ export function useCall() {
     clearCallTimeouts();
     recovery.reset(false);
     resetMediaState();
+    stopCallTimer();
+
+    const sessionVersion = ++callSessionVersion;
+    const isStale = () => sessionVersion !== callSessionVersion;
 
     outgoingCall.value = {
       receiver_id: receiverId,
@@ -553,7 +578,13 @@ export function useCall() {
     }, 40000);
 
     try {
-      const { hasVideo, fellBackToAudio } = await prepareCallSession(callType, receiverId);
+      const media = await prepareCallSession(
+        callType,
+        receiverId,
+        () => isStale() || !outgoingCall.value
+      );
+      if (!media || isStale() || !outgoingCall.value || !peerConnection.value) return;
+      const { hasVideo, fellBackToAudio } = media;
       const effectiveType: CallMediaType = hasVideo ? 'video' : 'audio';
       if (fellBackToAudio) {
         useToast().showToast('دوربین در دسترس نیست؛ تماس به‌صورت صوتی برقرار شد', 'warning');
@@ -562,8 +593,10 @@ export function useCall() {
         outgoingCall.value.callType = effectiveType;
       }
 
-      const offer = await peerConnection.value!.createOffer();
-      await peerConnection.value!.setLocalDescription(offer);
+      const offer = await peerConnection.value.createOffer();
+      if (isStale() || !peerConnection.value || !outgoingCall.value) return;
+      await peerConnection.value.setLocalDescription(offer);
+      if (isStale() || !outgoingCall.value) return;
 
       sendWsMessageFn?.({
         type: 'call_offer',
@@ -571,6 +604,7 @@ export function useCall() {
         payload: { offer, call_type: effectiveType },
       });
     } catch (err) {
+      if (isStale()) return;
       console.error('Failed to start call:', err);
       useToast().showToast('خطا در دسترسی به میکروفون', 'error');
       endCall({ isInitiator: false });
@@ -586,6 +620,7 @@ export function useCall() {
 
   function setIncomingCall(callData: IncomingCall) {
     clearCallTimeouts();
+    isAcceptingCall.value = false;
     incomingCall.value = callData;
     playRingtone();
 
@@ -604,32 +639,67 @@ export function useCall() {
   }
 
   async function acceptCall() {
-    if (!incomingCall.value) return;
+    if (
+      !incomingCall.value ||
+      isAcceptingCall.value ||
+      activeCall.value ||
+      outgoingCall.value
+    ) {
+      return;
+    }
+    const incoming = incomingCall.value;
+    if (!incoming.offer) {
+      useToast().showToast('خطا در برقراری تماس', 'error');
+      rejectCall();
+      return;
+    }
+
     clearCallTimeouts();
     recovery.reset(true);
     stopMicMonitor();
     stopAllSounds();
     resetMediaState();
+    pendingAutoAnswer.value = false;
+    isAcceptingCall.value = true;
 
-    const senderId = Number(incomingCall.value.sender_id);
-    const requestedType = incomingCall.value.callType;
+    const senderId = Number(incoming.sender_id);
+    const requestedType = incoming.callType;
+    const sessionVersion = ++callSessionVersion;
+    const isStale = () => sessionVersion !== callSessionVersion;
+
+    // Enter the call screen synchronously so accepting feels instant and the
+    // incoming call modal never lingers/freezes while media is being acquired.
+    callConnectionState.value = 'connecting';
+    connectionQuality.value = 0;
+    stopCallTimer();
+    activeCall.value = {
+      user_id: senderId,
+      username: incoming.username,
+      displayName: incoming.displayName,
+      avatar_url: incoming.avatar_url,
+      callType: requestedType,
+    };
+    incomingCall.value = null;
 
     try {
-      const { fellBackToAudio } = await prepareCallSession(requestedType, senderId);
+      const media = await prepareCallSession(requestedType, senderId, isStale);
+      if (!media || isStale()) return;
+      const { fellBackToAudio } = media;
       if (fellBackToAudio) {
         isCameraOff.value = true;
         useToast().showToast('دوربین در دسترس نیست؛ تنها صدا ارسال می‌شود', 'warning');
       }
 
-      if (!incomingCall.value.offer) {
-        throw new Error('Missing call offer');
-      }
-      await peerConnection.value!.setRemoteDescription(
-        new RTCSessionDescription(incomingCall.value.offer)
-      );
+      const pc = peerConnection.value;
+      if (!pc) return;
+      await pc.setRemoteDescription(new RTCSessionDescription(incoming.offer));
+      if (isStale()) return;
       await flushPendingIceCandidates();
-      const answer = await peerConnection.value!.createAnswer();
-      await peerConnection.value!.setLocalDescription(answer);
+      if (isStale()) return;
+      const answer = await pc.createAnswer();
+      if (isStale()) return;
+      await pc.setLocalDescription(answer);
+      if (isStale()) return;
 
       sendWsMessageFn?.({
         type: 'call_answer',
@@ -637,42 +707,45 @@ export function useCall() {
         payload: { answer },
       });
 
-      callConnectionState.value = 'connecting';
-      activeCall.value = {
-        user_id: senderId,
-        username: incomingCall.value.username,
-        displayName: incomingCall.value.displayName,
-        avatar_url: incomingCall.value.avatar_url,
-        callType: requestedType,
-      };
-
       if (requestedType === 'video' && isCameraOff.value) {
         sendMediaState(senderId);
       }
 
+      const active = activeCall.value;
       setupMediaSession(
-        activeCall.value.displayName || activeCall.value.username,
+        active?.displayName || active?.username || incoming.username,
         () => endCall({ isInitiator: true }),
         requestedType
       );
 
-      await dismissCallNotification();
-      incomingCall.value = null;
+      void dismissCallNotification();
     } catch (err) {
+      if (isStale()) return;
       console.error('Failed to accept call:', err);
       useToast().showToast('خطا در دسترسی به میکروفون', 'error');
-      rejectCall();
+      sendWsMessageFn?.({
+        type: 'call_reject',
+        receiver_id: senderId,
+      });
+      saveCallLogFn?.(senderId, 'تماس ناموفق');
+      endCall({ isInitiator: false });
+      void dismissCallNotification();
+    } finally {
+      if (!isStale()) {
+        isAcceptingCall.value = false;
+      }
     }
   }
 
   function rejectCall() {
+    if (!incomingCall.value) return;
     clearCallTimeouts();
     recovery.reset();
     stopMicMonitor();
     stopAllSounds();
     dismissCallNotification();
     pendingAutoAnswer.value = false;
-    if (!incomingCall.value) return;
+    isAcceptingCall.value = false;
     sendWsMessageFn?.({
       type: 'call_reject',
       receiver_id: Number(incomingCall.value.sender_id),
@@ -685,29 +758,37 @@ export function useCall() {
   async function handleCallAnswer(answer: RTCSessionDescriptionInit) {
     if (!outgoingCall.value || !peerConnection.value) return;
     clearCallTimeouts();
-    stopMicMonitor();
     stopAllSounds();
     const callType = outgoingCall.value.callType;
+    const receiverId = Number(outgoingCall.value.receiver_id);
+    const peerInfo = { ...outgoingCall.value };
+    const pc = peerConnection.value;
+    const sessionVersion = callSessionVersion;
+    const isStale = () => sessionVersion !== callSessionVersion;
     try {
-      await peerConnection.value.setRemoteDescription(new RTCSessionDescription(answer));
+      await pc.setRemoteDescription(new RTCSessionDescription(answer));
+      if (isStale() || !outgoingCall.value) return;
       await flushPendingIceCandidates();
+      if (isStale() || !outgoingCall.value) return;
       callConnectionState.value = 'connecting';
+      connectionQuality.value = 0;
       activeCall.value = {
-        user_id: Number(outgoingCall.value.receiver_id),
-        username: outgoingCall.value.username,
-        displayName: outgoingCall.value.displayName,
-        avatar_url: outgoingCall.value.avatarUrl,
+        user_id: receiverId,
+        username: peerInfo.username,
+        displayName: peerInfo.displayName,
+        avatar_url: peerInfo.avatarUrl,
         callType,
       };
       outgoingCall.value = null;
-      acquireWakeLock();
+      void acquireWakeLock();
       setupMediaSession(
         activeCall.value.displayName || activeCall.value.username,
         () => endCall({ isInitiator: true }),
         callType
       );
-      await dismissCallNotification();
+      void dismissCallNotification();
     } catch (err) {
+      if (isStale()) return;
       console.error('[WebRTC] Error handling call_answer:', err);
       endCall({ isInitiator: true });
     }
@@ -730,6 +811,8 @@ export function useCall() {
     facingMode,
     hasMultipleCameras,
     isSpeaking,
+    micLevel,
+    isAcceptingCall,
     configureCallTransport,
     loadWebRTCConfig,
     startCall,

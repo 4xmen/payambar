@@ -302,10 +302,12 @@ export function createMicLevelMonitor(
   options: {
     isMuted: () => boolean;
     onSpeakingChange: (speaking: boolean) => void;
+    onLevelChange?: (level: number) => void;
   }
 ): MicLevelMonitor {
   let timer: ReturnType<typeof setInterval> | null = null;
   let ctx: AudioContext | null = null;
+  let smoothedLevel = 0;
 
   try {
     const Ctx =
@@ -319,18 +321,32 @@ export function createMicLevelMonitor(
       const data = new Uint8Array(analyser.fftSize);
       timer = setInterval(() => {
         if (options.isMuted()) {
+          smoothedLevel = 0;
+          options.onLevelChange?.(0);
           options.onSpeakingChange(false);
           return;
         }
         analyser.getByteTimeDomainData(data);
         let peak = 0;
+        let sumSquares = 0;
         for (let i = 0; i < data.length; i++) {
-          peak = Math.max(peak, Math.abs(data[i] - 128) / 128);
+          const sample = (data[i] - 128) / 128;
+          peak = Math.max(peak, Math.abs(sample));
+          sumSquares += sample * sample;
         }
+        const rms = Math.sqrt(sumSquares / data.length);
+        const targetLevel = Math.min(1, rms * 4.5);
+        smoothedLevel =
+          targetLevel > smoothedLevel
+            ? targetLevel
+            : smoothedLevel * 0.65 + targetLevel * 0.35;
+        if (smoothedLevel < 0.015) smoothedLevel = 0;
+        options.onLevelChange?.(smoothedLevel);
         options.onSpeakingChange(peak > 0.04);
-      }, 150);
+      }, 100);
     }
   } catch {
+    options.onLevelChange?.(0);
     options.onSpeakingChange(false);
   }
 
@@ -344,6 +360,8 @@ export function createMicLevelMonitor(
         ctx.close().catch(() => {});
         ctx = null;
       }
+      smoothedLevel = 0;
+      options.onLevelChange?.(0);
       options.onSpeakingChange(false);
     },
   };
