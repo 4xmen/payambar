@@ -24,6 +24,7 @@ import MessageContextMenu from '@/components/chat/MessageContextMenu.vue';
 import ConversationContextMenu from '@/components/chat/ConversationContextMenu.vue';
 import ChatListPanel from '@/components/chat/ChatListPanel.vue';
 import MessagesContainer from '@/components/chat/MessagesContainer.vue';
+import ChatPanel from '@/components/chat/ChatPanel.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import ToastNotification from '@/components/ui/ToastNotification.vue';
 import type { Conversation, Message } from '@/types';
@@ -1068,6 +1069,126 @@ describe('Component Unit Tests', () => {
       expect(items[0].find('.message-status').exists()).toBe(false);
       expect(items[1].find('.message-status').exists()).toBe(true);
       expect(items[2].find('.message-status').exists()).toBe(true);
+    });
+
+    it('uses eager loading while uploading and resets imageFailed when file_url changes', async () => {
+      const wrapper = mount(MessageMedia, {
+        props: {
+          message: {
+            id: null,
+            client_message_id: 'upload-img-1',
+            sender_id: 1,
+            receiver_id: 2,
+            content: '📎 pic.png',
+            file_name: 'pic.png',
+            file_url: 'blob:local-pic',
+            file_content_type: 'image/png',
+            upload_progress: 30,
+            status: 'sending',
+            created_at: '2026-02-23T10:00:00Z',
+          },
+        },
+      });
+
+      const img = wrapper.find('img.message-image');
+      expect(img.attributes('loading')).toBe('eager');
+      await img.trigger('error');
+      expect(wrapper.find('.image-fallback').exists()).toBe(true);
+
+      await wrapper.setProps({
+        message: {
+          id: 25,
+          sender_id: 1,
+          receiver_id: 2,
+          content: '📎 pic.png',
+          file_name: 'pic.png',
+          file_url: '/api/files/pic.png',
+          file_content_type: 'image/png',
+          status: 'sent',
+          created_at: '2026-02-23T10:00:00Z',
+        },
+      });
+
+      expect(wrapper.find('.image-fallback').exists()).toBe(false);
+      expect(wrapper.find('img.message-image').attributes('loading')).toBe('lazy');
+    });
+
+    it('keeps ChatPanel scrolled to bottom when viewport shrinks while pinned to bottom', async () => {
+      const origResizeObserver = globalThis.ResizeObserver;
+      const callbacks: Array<() => void> = [];
+      (globalThis as any).ResizeObserver = class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      };
+
+      try {
+        const wrapper = mount(ChatPanel, {
+          props: {
+            chatListOpen: false,
+            conversation: { id: 1, user_id: 2, username: 'peer' },
+            currentConversationId: 2,
+            loadingMessages: false,
+            loadingOlderMessages: false,
+            hasMore: false,
+            messages: [
+              {
+                id: null,
+                client_message_id: 'upload-1',
+                sender_id: 1,
+                receiver_id: 2,
+                content: '📎 photo.jpg',
+                file_name: 'photo.jpg',
+                file_url: 'blob:photo',
+                file_content_type: 'image/jpeg',
+                upload_progress: 25,
+                status: 'sending',
+                created_at: '2026-02-23T10:00:00Z',
+              },
+            ],
+            myUserId: 1,
+            messageContextMenu: { show: false, x: 0, y: 0, message: null },
+            pullToRefresh: { startY: 0, currentY: 0, pulling: false, refreshing: false, threshold: 70, ready: false },
+            recordingVoice: false,
+            recordingElapsedSec: 0,
+            uploadingFile: true,
+            sendingVoice: false,
+          },
+        });
+
+        const container = wrapper.find('.messages-container').element as HTMLElement;
+        let scrollHeight = 1000;
+        let clientHeight = 600;
+        let scrollTop = 400;
+        Object.defineProperty(container, 'scrollHeight', { get: () => scrollHeight, configurable: true });
+        Object.defineProperty(container, 'clientHeight', { get: () => clientHeight, configurable: true });
+        Object.defineProperty(container, 'scrollTop', {
+          get: () => scrollTop,
+          set: (v: number) => {
+            scrollTop = Math.min(v, Math.max(0, scrollHeight - clientHeight));
+          },
+          configurable: true,
+        });
+
+        (wrapper.vm as any).scrollToBottom();
+        expect(scrollTop).toBe(400);
+
+        clientHeight = 300;
+        callbacks.forEach((cb) => cb());
+        expect(scrollTop).toBe(700);
+
+        scrollTop = 100;
+        await wrapper.find('.messages-container').trigger('scroll');
+        clientHeight = 250;
+        callbacks.forEach((cb) => cb());
+        expect(scrollTop).toBe(100);
+
+        wrapper.unmount();
+      } finally {
+        (globalThis as any).ResizeObserver = origResizeObserver;
+      }
     });
   });
 });

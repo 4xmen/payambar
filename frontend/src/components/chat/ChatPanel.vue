@@ -76,11 +76,40 @@ const previewImageUrl = ref<string | null>(null);
 const isDraggingFile = ref<boolean>(false);
 const inputAreaHeight = ref<number>(0);
 let dragDepth = 0;
+let isPinnedToBottom = true;
+let lastContainerClientHeight = 0;
+let lastContainerScrollHeight = 0;
 let inputResizeObserver: ResizeObserver | null = null;
+let containerResizeObserver: ResizeObserver | null = null;
+let contentResizeObserver: ResizeObserver | null = null;
 
 const chatPanelStyle = computed(() =>
   inputAreaHeight.value > 0 ? { '--input-area-offset': `${inputAreaHeight.value}px` } : undefined
 );
+
+function syncContainerMetrics(el: HTMLElement) {
+  lastContainerClientHeight = el.clientHeight;
+  lastContainerScrollHeight = el.scrollHeight;
+}
+
+function isContainerNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+}
+
+function keepBottomOnResize() {
+  const el = getContainerEl();
+  if (!el) return;
+  if (isPinnedToBottom && !props.loadingOlderMessages && !props.loadingMessages) {
+    scrollToBottom();
+    return;
+  }
+  syncContainerMetrics(el);
+  const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  showScrollBottom.value = distanceToBottom > 220;
+  if (!showScrollBottom.value) {
+    unreadBelowCount.value = 0;
+  }
+}
 
 onMounted(() => {
   const el = (inputAreaRef.value as any)?.$el as HTMLElement | undefined;
@@ -93,7 +122,31 @@ onMounted(() => {
     inputResizeObserver = new ResizeObserver(syncHeight);
     inputResizeObserver.observe(el);
   }
+
+  const containerEl = getContainerEl();
+  if (containerEl && typeof ResizeObserver !== 'undefined') {
+    syncContainerMetrics(containerEl);
+    containerResizeObserver = new ResizeObserver(() => keepBottomOnResize());
+    containerResizeObserver.observe(containerEl);
+  }
+
+  if (typeof window !== 'undefined') {
+    window.visualViewport?.addEventListener('resize', keepBottomOnResize);
+  }
 });
+
+watch(
+  () => messagesContainerRef.value?.contentRef,
+  (contentEl) => {
+    contentResizeObserver?.disconnect();
+    contentResizeObserver = null;
+    if (contentEl && typeof ResizeObserver !== 'undefined') {
+      contentResizeObserver = new ResizeObserver(() => keepBottomOnResize());
+      contentResizeObserver.observe(contentEl);
+    }
+  },
+  { immediate: true, flush: 'post' }
+);
 
 function hasDraggedFiles(event: DragEvent): boolean {
   return Boolean(event.dataTransfer?.types?.includes('Files'));
@@ -153,28 +206,39 @@ watch(previewImageUrl, (newVal) => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onPreviewKeydown);
+  if (typeof window !== 'undefined') {
+    window.visualViewport?.removeEventListener('resize', keepBottomOnResize);
+  }
   inputResizeObserver?.disconnect();
   inputResizeObserver = null;
+  containerResizeObserver?.disconnect();
+  containerResizeObserver = null;
+  contentResizeObserver?.disconnect();
+  contentResizeObserver = null;
 });
 
 function scrollToBottom() {
   const el = messagesContainerRef.value?.containerRef;
   if (el) {
     el.scrollTop = el.scrollHeight;
+    isPinnedToBottom = true;
     showScrollBottom.value = false;
     unreadBelowCount.value = 0;
+    syncContainerMetrics(el);
   }
 }
 
 function scrollToBottomSmooth() {
   const el = messagesContainerRef.value?.containerRef;
   if (el) {
+    isPinnedToBottom = true;
     el.scrollTo({
       top: el.scrollHeight,
       behavior: 'smooth',
     });
     showScrollBottom.value = false;
     unreadBelowCount.value = 0;
+    syncContainerMetrics(el);
   }
 }
 
@@ -182,6 +246,15 @@ function handleMessagesScroll(event: Event) {
   emit('messages-scroll', event);
   const container = event.target as HTMLElement;
   if (container) {
+    const layoutChanged =
+      container.clientHeight !== lastContainerClientHeight ||
+      container.scrollHeight !== lastContainerScrollHeight;
+    if (layoutChanged && isPinnedToBottom && !props.loadingOlderMessages && !props.loadingMessages) {
+      scrollToBottom();
+      return;
+    }
+    syncContainerMetrics(container);
+    isPinnedToBottom = isContainerNearBottom(container);
     const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
     showScrollBottom.value = distanceToBottom > 220;
     if (!showScrollBottom.value) {
@@ -193,9 +266,23 @@ function handleMessagesScroll(event: Event) {
 watch(
   () => props.currentConversationId,
   () => {
+    isPinnedToBottom = true;
+    lastContainerClientHeight = 0;
+    lastContainerScrollHeight = 0;
     showScrollBottom.value = false;
     unreadBelowCount.value = 0;
   }
+);
+
+watch(
+  () => props.loadingOlderMessages,
+  (loading) => {
+    if (!loading) {
+      const el = getContainerEl();
+      if (el) syncContainerMetrics(el);
+    }
+  },
+  { flush: 'post' }
 );
 
 watch(
@@ -221,7 +308,14 @@ function getContainerEl() {
 }
 
 function scrollToMessage(messageId: number): boolean {
-  return messagesContainerRef.value?.scrollToMessage(messageId) || false;
+  const jumped = messagesContainerRef.value?.scrollToMessage(messageId) || false;
+  const el = getContainerEl();
+  if (el && jumped) {
+    syncContainerMetrics(el);
+    isPinnedToBottom = isContainerNearBottom(el);
+    showScrollBottom.value = !isPinnedToBottom && el.scrollHeight - el.scrollTop - el.clientHeight > 220;
+  }
+  return jumped;
 }
 
 defineExpose({

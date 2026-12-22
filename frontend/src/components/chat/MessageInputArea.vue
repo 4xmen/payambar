@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { Message, PendingAttachment, VoicePreview } from '../../types';
 import VoicePlayer from './VoicePlayer.vue';
 import { fileExtension, formatFileSize, formatRecordingDuration, getReplyPreviewText } from '../../services/funcs';
@@ -132,6 +132,14 @@ function onRecordingKey(event: KeyboardEvent) {
     emit('toggle-voice-pause');
   }
 }
+watch(
+  () => messageText.value,
+  (val) => {
+    if (!val) {
+      nextTick(() => resizeTextarea());
+    }
+  }
+);
 watch(
   () => props.recordingVoice,
   (on) => {

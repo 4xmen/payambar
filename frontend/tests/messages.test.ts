@@ -117,6 +117,48 @@ describe('PayambarMessages', () => {
       expect(messages[2][0].id).toBe(100);
     });
 
+    it('clears upload_progress and applies file_size when matching client_message_id', () => {
+      const messages: Record<number, any[]> = {
+        2: [
+          {
+            id: null,
+            client_message_id: 'upload-1',
+            sender_id: 1,
+            receiver_id: 2,
+            content: '📎 pic.jpg',
+            file_name: 'pic.jpg',
+            file_url: 'blob:local',
+            file_size: 100,
+            upload_progress: 95,
+            status: 'sending',
+          },
+        ],
+      };
+
+      PayambarMessages.applyIncomingMessage(
+        messages,
+        1,
+        {
+          message_id: 200,
+          client_message_id: 'upload-1',
+          sender_id: 1,
+          receiver_id: 2,
+          status: 'sent',
+          file_name: 'pic.jpg',
+          file_url: '/api/files/pic.jpg',
+          file_content_type: 'image/jpeg',
+          file_size: 80,
+        },
+        '📎 pic.jpg'
+      );
+
+      expect(messages[2]).toHaveLength(1);
+      expect(messages[2][0].id).toBe(200);
+      expect(messages[2][0].upload_progress).toBeUndefined();
+      expect(messages[2][0].file_size).toBe(80);
+      expect(messages[2][0].file_url).toBe('/api/files/pic.jpg');
+    });
+
     it('adds new incoming message when not matched by client_message_id', () => {
       const messages: Record<number, any[]> = { 2: [] };
       const result = PayambarMessages.applyIncomingMessage(

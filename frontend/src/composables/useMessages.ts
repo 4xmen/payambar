@@ -397,6 +397,7 @@ export function useMessages() {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('receiver_id', String(receiverId));
+    formData.append('client_message_id', optimisticClientId);
     if (replyToId) {
       formData.append('reply_to_id', String(replyToId));
     }
@@ -416,13 +417,16 @@ export function useMessages() {
         const optIdx = list.findIndex((m) => m.client_message_id === optimisticClientId);
         const wsIdx = list.findIndex((m) => Number(m.id) === messageID);
         if (wsIdx >= 0) {
+          list[wsIdx].upload_progress = undefined;
           if (voiceDurationSec && !list[wsIdx].voice_duration) {
             list[wsIdx].voice_duration = voiceDurationSec;
           }
-          if (!list[wsIdx].file_size && file.size > 0) {
-            list[wsIdx].file_size = Number(data.file_size) || file.size;
+          if (Number(data.file_size) > 0) {
+            list[wsIdx].file_size = Number(data.file_size);
+          } else if (!list[wsIdx].file_size && file.size > 0) {
+            list[wsIdx].file_size = file.size;
           }
-          if (optIdx >= 0) {
+          if (optIdx >= 0 && optIdx !== wsIdx) {
             list.splice(optIdx, 1);
           }
         } else if (optIdx >= 0) {

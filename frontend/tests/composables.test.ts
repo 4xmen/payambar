@@ -300,6 +300,85 @@ describe('Composables', () => {
       }
     });
 
+    it('reconciles upload in-place when WS arrives before HTTP response and preserves order', async () => {
+      const msgs = useMessages();
+      msgs.clearAllMessages();
+
+      const createObjUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-img');
+      const revokeObjUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      let sentClientMsgId = '';
+
+      class MockXHR {
+        upload: { onprogress: ((ev: ProgressEvent) => void) | null } = { onprogress: null };
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        status = 200;
+        responseText = '';
+        open() {}
+        setRequestHeader() {}
+        abort() {
+          this.onabort?.();
+        }
+        send(body: FormData) {
+          sentClientMsgId = String(body.get('client_message_id') || '');
+          msgs.sendTextMessageOptimistic({
+            myUserId: 1,
+            receiverId: 2,
+            content: 'follow up text',
+            clientMessageId: 'text-after',
+          });
+          const list = msgs.getMessagesForUser(2);
+          list[0] = {
+            ...list[0],
+            id: 888,
+            status: 'sent',
+            file_name: 'pic.jpg',
+            file_url: '/api/files/pic.jpg',
+            file_content_type: 'image/jpeg',
+            upload_progress: undefined,
+          };
+          this.responseText = JSON.stringify({
+            message_id: 888,
+            client_message_id: sentClientMsgId,
+            file_name: 'pic.jpg',
+            file_url: '/api/files/pic.jpg',
+            file_content_type: 'image/jpeg',
+            file_size: 1234,
+          });
+          this.onload?.();
+        }
+      }
+
+      const origXHR = globalThis.XMLHttpRequest;
+      (globalThis as any).XMLHttpRequest = MockXHR;
+
+      try {
+        const file = new File(['img'], 'pic.jpg', { type: 'image/jpeg' });
+        const result = await msgs.uploadFileMessage({
+          token: 'tok',
+          receiverId: 2,
+          myUserId: 1,
+          file,
+          isWsOpen: true,
+        });
+
+        const list = msgs.getMessagesForUser(2);
+        expect(sentClientMsgId).toMatch(/^upload-/);
+        expect(list).toHaveLength(2);
+        expect(list[0].id).toBe(888);
+        expect(list[0].file_size).toBe(1234);
+        expect(list[0].upload_progress).toBeUndefined();
+        expect(list[1].client_message_id).toBe('text-after');
+        expect(result?.id).toBe(888);
+      } finally {
+        (globalThis as any).XMLHttpRequest = origXHR;
+        createObjUrl.mockRestore();
+        revokeObjUrl.mockRestore();
+        msgs.clearAllMessages();
+      }
+    });
+
     it('validates max file size when staging attachments', () => {
       const msgs = useMessages();
       msgs.clearPendingAttachments();

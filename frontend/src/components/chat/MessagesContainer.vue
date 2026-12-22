@@ -32,6 +32,7 @@ const emit = defineEmits<{
 }>();
 
 const containerRef = ref<HTMLDivElement | null>(null);
+const contentRef = ref<HTMLDivElement | null>(null);
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 
 function onJumpMessage(messageId: number) {
@@ -220,6 +221,7 @@ function scrollToMessage(messageId: number): boolean {
 
 defineExpose({
   containerRef,
+  contentRef,
   scrollToMessage,
 });
 </script>
@@ -246,7 +248,7 @@ defineExpose({
       <strong>هنوز پیامی وجود ندارد</strong>
       <span>نخستین پیام را ارسال کنید.</span>
     </div>
-    <div v-else :key="'chat-' + currentConversationId" class="chat-messages-enter">
+    <div v-else ref="contentRef" :key="'chat-' + currentConversationId" class="chat-messages-enter">
       <div v-if="loadingOlderMessages" class="loading-older">
         در حال بارگذاری پیام‌های قدیمی‌تر...
       </div>

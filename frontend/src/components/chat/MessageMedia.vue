@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue';
+import { computed, shallowRef, watch } from 'vue';
 import type { Message } from '../../types';
 import VoicePlayer from './VoicePlayer.vue';
 import {
@@ -21,6 +21,13 @@ const emit = defineEmits<{
 
 const imageLoaded = shallowRef(false);
 const imageFailed = shallowRef(false);
+
+watch(
+  () => props.message.file_url,
+  () => {
+    imageFailed.value = false;
+  }
+);
 
 const isUploading = computed(
   () => props.message.id == null && props.message.status === 'sending'
@@ -49,7 +56,7 @@ const formattedSize = computed(() => formatFileSize(props.message.file_size));
           @load="imageLoaded = true"
           @error="imageFailed = true"
           :alt="message.file_name || 'image'"
-          loading="lazy"
+          :loading="isUploading ? 'eager' : 'lazy'"
         />
       </button>
       <div v-if="isUploading" class="media-upload-overlay">

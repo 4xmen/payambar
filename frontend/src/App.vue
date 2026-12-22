@@ -342,7 +342,10 @@ async function onSendMessage() {
   if (attachmentsToSend.length > 0) {
     const files = attachmentsToSend.map((a) => a.file);
     msgs.clearPendingAttachments();
-    if (!content) {
+    if (content) {
+      messageText.value = '';
+      delete msgs.draftsByUser[receiverId];
+    } else {
       msgs.clearReplyTarget();
     }
     for (let i = 0; i < files.length; i++) {
@@ -363,8 +366,10 @@ async function onSendMessage() {
   });
 
   convs.updateConversationLastMessage(receiverId, optimistic.created_at, messages);
-  messageText.value = '';
-  delete msgs.draftsByUser[receiverId];
+  if (attachmentsToSend.length === 0) {
+    messageText.value = '';
+    delete msgs.draftsByUser[receiverId];
+  }
   msgs.clearReplyTarget();
   chatListOpen.value = false;
 

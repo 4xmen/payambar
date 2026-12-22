@@ -1783,6 +1783,11 @@ dialog.modal[open] .confirm-modal-card {
     contain-intrinsic-size: 0 72px;
 }
 
+.message:last-child,
+.message:has(.is-uploading) {
+    content-visibility: visible;
+}
+
 .message.sent {
     align-items: flex-start;
 }

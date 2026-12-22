@@ -162,19 +162,20 @@ func (h *Hub) IsUserOnline(userID int) bool {
 }
 
 // BroadcastMessage allows handlers to broadcast a message event to connected clients
-func (h *Hub) BroadcastMessage(messageID, senderID, receiverID, replyToID int, content, status, fileName, fileURL, fileType string) {
+func (h *Hub) BroadcastMessage(messageID, senderID, receiverID, replyToID int, content, status, fileName, fileURL, fileType, clientMsgID string) {
 	msg := &MessageEvent{
-		Type:       "message",
-		MessageID:  messageID,
-		ReplyToID:  replyToID,
-		SenderID:   senderID,
-		ReceiverID: receiverID,
-		Content:    content,
-		Status:     status,
-		CreatedAt:  time.Now(),
-		FileName:   fileName,
-		FileURL:    fileURL,
-		FileType:   fileType,
+		Type:        "message",
+		MessageID:   messageID,
+		ReplyToID:   replyToID,
+		ClientMsgID: clientMsgID,
+		SenderID:    senderID,
+		ReceiverID:  receiverID,
+		Content:     content,
+		Status:      status,
+		CreatedAt:   time.Now(),
+		FileName:    fileName,
+		FileURL:     fileURL,
+		FileType:    fileType,
 	}
 	h.enqueueBroadcast(msg)
 }

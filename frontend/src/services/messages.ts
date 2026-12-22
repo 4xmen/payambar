@@ -191,6 +191,8 @@ export function applyIncomingMessage(
         file_name: data.file_name || list[idx].file_name,
         file_url: data.file_url || list[idx].file_url,
         file_content_type: data.file_content_type || list[idx].file_content_type,
+        file_size: data.file_size || list[idx].file_size,
+        upload_progress: undefined,
         reply_to_id: data.reply_to_id ? Number(data.reply_to_id) : undefined,
         reactions: Array.isArray(data.reactions) ? data.reactions : list[idx].reactions,
       };

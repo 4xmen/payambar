@@ -44,7 +44,7 @@ type OnlineChecker interface {
 
 // MessageBroadcaster interface for broadcasting messages via WebSocket
 type MessageBroadcaster interface {
-	BroadcastMessage(messageID, senderID, receiverID, replyToID int, content, status, fileName, fileURL, fileType string)
+	BroadcastMessage(messageID, senderID, receiverID, replyToID int, content, status, fileName, fileURL, fileType, clientMsgID string)
 }
 
 // StatusBroadcaster broadcasts message status changes via WebSocket
@@ -1536,6 +1536,10 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 	if replyTo != nil {
 		replyToArg = *replyTo
 	}
+	clientMsgID := strings.TrimSpace(c.PostForm("client_message_id"))
+	if len(clientMsgID) > 128 {
+		clientMsgID = clientMsgID[:128]
+	}
 
 	safeFilename := filepath.Base(header.Filename)
 	if safeFilename == "" || safeFilename == "." || safeFilename == "/" {
@@ -1630,6 +1634,7 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 			safeFilename,
 			fileURL,
 			contentType,
+			clientMsgID,
 		)
 	}
 
@@ -1639,6 +1644,9 @@ func (h *MessageHandler) UploadFile(c *gin.Context) {
 		"file_size":         fileSize,
 		"file_url":          fileURL,
 		"file_content_type": contentType,
+	}
+	if clientMsgID != "" {
+		response["client_message_id"] = clientMsgID
 	}
 	if replyTo != nil {
 		response["reply_to_id"] = *replyTo
