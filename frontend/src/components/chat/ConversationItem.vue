@@ -48,8 +48,8 @@ function openMenuAtButton(event: MouseEvent) {
   const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   const rect = target?.getBoundingClientRect();
   const anchor: MenuAnchor = rect
-    ? { x: rect.left, y: rect.bottom, triggerEl: target }
-    : { x: event.clientX, y: event.clientY, triggerEl: target };
+    ? { x: rect.left, y: rect.bottom }
+    : { x: event.clientX, y: event.clientY };
   emit('open-menu', anchor, props.conversation);
 }
 </script>

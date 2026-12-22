@@ -21,15 +21,16 @@ type PendingCall struct {
 }
 
 type Hub struct {
-	clients      map[int]*Client
-	pendingCalls map[int]*PendingCall
-	broadcast    chan interface{}
-	register     chan *Client
-	unregister   chan *Client
-	db           *sql.DB
-	mu           sync.RWMutex
-	pushNotifier PushNotifier
-	stop         chan struct{}
+	clients       map[int]*Client
+	pendingCalls  map[int]*PendingCall
+	broadcast     chan interface{}
+	register      chan *Client
+	unregister    chan *Client
+	db            *sql.DB
+	mu            sync.RWMutex
+	pushNotifier  PushNotifier
+	stop          chan struct{}
+	usernameCache sync.Map
 }
 
 // PushNotifier sends push notifications to offline users.
@@ -95,6 +96,15 @@ type MessageEvent struct {
 	FileType           string                   `json:"file_content_type,omitempty"`
 	Reactions          []models.MessageReaction `json:"reactions,omitempty"`
 	Payload            map[string]interface{}   `json:"payload,omitempty"`
+	rawJSON            []byte
+}
+
+func (m *MessageEvent) prepareJSON() {
+	if m != nil && m.rawJSON == nil {
+		if b, err := json.Marshal(m); err == nil {
+			m.rawJSON = b
+		}
+	}
 }
 
 var upgrader = websocket.Upgrader{
@@ -229,21 +239,31 @@ func (h *Hub) markPendingDelivered(userID int) {
 		log.Printf("markPendingDelivered: %v", err)
 		return
 	}
-	type pair struct{ id, sender int }
-	var updated []pair
+	bySender := make(map[int][]int)
+	senderOrder := make([]int, 0)
 	for rows.Next() {
-		var p pair
-		if err := rows.Scan(&p.id, &p.sender); err == nil {
-			updated = append(updated, p)
+		var id, sender int
+		if err := rows.Scan(&id, &sender); err == nil {
+			if _, exists := bySender[sender]; !exists {
+				senderOrder = append(senderOrder, sender)
+			}
+			bySender[sender] = append(bySender[sender], id)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		log.Printf("markPendingDelivered rows: %v", err)
 	}
 	rows.Close()
-	for _, p := range updated {
-		if !h.enqueueBroadcast(&MessageEvent{Type: "status_update", MessageID: p.id, Status: "delivered", SenderID: p.sender, ReceiverID: userID}) {
-			return
+	for _, sender := range senderOrder {
+		ids := bySender[sender]
+		if len(ids) == 1 {
+			if !h.enqueueBroadcast(&MessageEvent{Type: "status_update", MessageID: ids[0], Status: "delivered", SenderID: sender, ReceiverID: userID}) {
+				return
+			}
+		} else if len(ids) > 1 {
+			if !h.enqueueBroadcast(&MessageEvent{Type: "status_update", MessageIDs: ids, Status: "delivered", SenderID: sender, ReceiverID: userID}) {
+				return
+			}
 		}
 	}
 }
@@ -328,9 +348,25 @@ func (h *Hub) Run() {
 	}
 }
 
+func (h *Hub) lookupUsername(userID int) string {
+	if v, ok := h.usernameCache.Load(userID); ok {
+		return v.(string)
+	}
+	var username string
+	if h.db != nil {
+		_ = h.db.QueryRow("SELECT username FROM users WHERE id = ?", userID).Scan(&username)
+	}
+	if username != "" {
+		h.usernameCache.Store(userID, username)
+		return username
+	}
+	return "someone"
+}
+
 func (h *Hub) broadcast_message(message interface{}) {
 	switch msg := message.(type) {
 	case *MessageEvent:
+		msg.prepareJSON()
 		if msg.Type == "message" {
 			// Check if receiver is connected
 			h.mu.RLock()
@@ -353,19 +389,10 @@ func (h *Hub) broadcast_message(message interface{}) {
 			h.mu.RUnlock()
 
 			if pn := h.getPushNotifier(); !receiverOnline && pn != nil {
-				// Receiver is offline — fetch sender username and send push notification asynchronously
 				receiverID := msg.ReceiverID
 				senderID := msg.SenderID
-				dbConn := h.db
 				go func(rID, sID int) {
-					var senderUsername string
-					if dbConn != nil {
-						_ = dbConn.QueryRow("SELECT username FROM users WHERE id = ?", sID).Scan(&senderUsername)
-					}
-					if senderUsername == "" {
-						senderUsername = "someone"
-					}
-					pn.SendNewMessageNotification(rID, sID, senderUsername)
+					pn.SendNewMessageNotification(rID, sID, h.lookupUsername(sID))
 				}(receiverID, senderID)
 			}
 		} else if msg.Type == "status_update" || msg.Type == "reaction_update" {
@@ -429,17 +456,9 @@ func (h *Hub) broadcast_message(message interface{}) {
 			if pn := h.getPushNotifier(); msg.Type == "call_offer" && !receiverOnline && pn != nil {
 				receiverID := msg.ReceiverID
 				senderID := msg.SenderID
-				dbConn := h.db
 				callType := callTypeFromPayload(msg.Payload)
 				go func(rID, sID int, cType string) {
-					var senderUsername string
-					if dbConn != nil {
-						_ = dbConn.QueryRow("SELECT username FROM users WHERE id = ?", sID).Scan(&senderUsername)
-					}
-					if senderUsername == "" {
-						senderUsername = "someone"
-					}
-					pn.SendIncomingCallNotification(rID, senderUsername, sID, cType)
+					pn.SendIncomingCallNotification(rID, h.lookupUsername(sID), sID, cType)
 				}(receiverID, senderID, callType)
 			}
 		}
@@ -544,15 +563,6 @@ func (c *Client) handleMessageEvent(event *InboundEvent) {
 	if len(clientMsgID) > 128 {
 		return
 	}
-	if clientMsgID != "" {
-		var dupExists bool
-		if err := c.hub.db.QueryRow(
-			`SELECT EXISTS(SELECT 1 FROM messages WHERE sender_id = ? AND client_message_id = ?)`,
-			c.userID, clientMsgID,
-		).Scan(&dupExists); err == nil && dupExists {
-			return
-		}
-	}
 
 	encrypted := event.Encrypted
 
@@ -641,14 +651,17 @@ func (c *Client) handleMessageEvent(event *InboundEvent) {
 		envelopesArg = envelopesJSON
 	}
 
-	// Save message to database
 	result, err := c.hub.db.Exec(`
 		INSERT INTO messages (client_message_id, sender_id, receiver_id, content, encrypted, e2ee_v, alg, sender_device_id, key_id, iv, ciphertext, aad, eph_pub, e2ee_envelopes, status, created_at, reply_to_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', CURRENT_TIMESTAMP, ?)
+		ON CONFLICT DO NOTHING
 	`, clientMsgIDArg, c.userID, event.ReceiverID, content, encrypted, e2eeVersion, algorithm, senderDeviceID, keyID, iv, ciphertext, aad, ephPubArg, envelopesArg, replyToArg)
 
 	if err != nil {
 		log.Printf("Failed to save message: %v", err)
+		return
+	}
+	if rows, rErr := result.RowsAffected(); rErr == nil && rows == 0 {
 		return
 	}
 
@@ -790,7 +803,12 @@ func (c *Client) writePump() {
 				return
 			}
 
-			data, _ := json.Marshal(message)
+			var data []byte
+			if ev, ok := message.(*MessageEvent); ok && len(ev.rawJSON) > 0 {
+				data = ev.rawJSON
+			} else {
+				data, _ = json.Marshal(message)
+			}
 			w.Write(data)
 
 			if err := w.Close(); err != nil {

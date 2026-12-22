@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CallMediaType, Conversation, E2EEEncryptedPayload, MenuAnchor, Message, SearchUser } from './types';
 import { API_URL, setUnauthorizedHandler } from './services/api';
 import { buildWsTextPayload, unreadIncomingIds } from './services/messages';
 import { findByUserId, markConversationRead } from './services/conversations';
+import { copyTextToClipboard } from './services/funcs';
 import { syncPushSubscription, unsubscribePush } from './services/push';
 import { unlockAudio } from './services/sound';
 import { updateAppBadge, usePWA } from './composables/usePWA';
@@ -17,14 +18,18 @@ import { useToast } from './composables/useToast';
 import { useConfirm } from './composables/useConfirm';
 import { useAppWebSocket } from './composables/useAppWebSocket';
 import { useNetworkStatus } from './composables/useNetworkStatus';
+import { useLazyMount } from './composables/useDialog';
+import { useAppNavigation } from './composables/useAppNavigation';
+import { useGlobalMenuDismissal } from './composables/useContextMenu';
 
 import AuthContainer from './components/auth/AuthContainer.vue';
-import ProfileModal from './components/profile/ProfileModal.vue';
 import ChatListPanel from './components/chat/ChatListPanel.vue';
 import ChatPanel from './components/chat/ChatPanel.vue';
 import CallManager from './components/call/CallManager.vue';
 import ToastNotification from './components/ui/ToastNotification.vue';
 import ConfirmModal from './components/ui/ConfirmModal.vue';
+
+const ProfileModal = defineAsyncComponent(() => import('./components/profile/ProfileModal.vue'));
 
 // Composables
 const auth = useAuth();
@@ -51,6 +56,10 @@ const ws = useAppWebSocket({
   },
 });
 
+function decryptForCurrentUser(list: Message[]): Promise<Message[]> {
+  return e2ee.decryptMessageList(token.value || '', userId.value || 0, list);
+}
+
 async function resumeSession(opts?: { forceReconnect?: boolean; verify?: boolean }) {
   if (!auth.isAuthed.value || !auth.token.value) return;
   if (opts?.forceReconnect) {
@@ -60,10 +69,11 @@ async function resumeSession(opts?: { forceReconnect?: boolean; verify?: boolean
   } else {
     ws.connectWebSocket();
   }
-  const decryptFn = userId.value
-    ? (mList: Message[]) => e2ee.decryptMessageList(auth.token.value!, userId.value!, mList)
-    : undefined;
-  const ok = await convs.loadConversationsList(auth.token.value, msgs.messages, decryptFn);
+  const ok = await convs.loadConversationsList(
+    auth.token.value,
+    msgs.messages,
+    userId.value ? decryptForCurrentUser : undefined
+  );
   if (ok) {
     markOnline(false);
   }
@@ -129,10 +139,69 @@ const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts, typingUsers } 
 
 const appVersion = ref<string>('');
 const isProfileModalOpen = ref<boolean>(false);
+const hasOpenedProfileModal = useLazyMount(isProfileModalOpen);
 const firstUnreadMessageId = ref<number | null>(null);
-const pendingShareText = ref<string>('');
 const { updateReady, applyServiceWorkerUpdate } = usePWA();
 let clientMsgSeq = 0;
+
+function leaveCurrentConversation() {
+  if (currentConversationId.value != null) {
+    msgs.draftsByUser[Number(currentConversationId.value)] = messageText.value;
+    messageText.value = '';
+  }
+  if (msgs.recordingVoice.value) {
+    msgs.cleanupVoiceRecorder();
+  }
+  msgs.clearReplyTarget();
+  msgs.resetPullToRefresh();
+  msgs.closeMessageContextMenu();
+  firstUnreadMessageId.value = null;
+  convs.closeConversation();
+}
+
+const nav = useAppNavigation({
+  conversations,
+  currentConversationId,
+  chatListOpen,
+  isProfileModalOpen,
+  showNewChatModal,
+  showRulesModal,
+  onSelectConversation,
+  onLeaveConversation: leaveCurrentConversation,
+  onCloseMenus: closeAllContextMenus,
+  onAutoAnswer: handleAutoAnswer,
+  onSharedText: (sharedText) => {
+    if (currentConversationId.value) {
+      messageText.value = messageText.value.trim()
+        ? `${messageText.value}\n${sharedText}`
+        : sharedText;
+    } else {
+      pendingShareText.value = sharedText;
+      toast.showToast('متن اشتراک‌گذاری‌شده آماده است؛ گفتگو را انتخاب کنید');
+    }
+  },
+  onPushSubscriptionChanged: (subscription) => {
+    if (token.value) {
+      syncPushSubscription(API_URL, token.value, subscription).catch(() => {});
+    }
+  },
+  isAuthed: () => isAuthed.value,
+});
+
+const {
+  pendingShareText,
+  pushHistory,
+  restoreRouteFromUrl,
+  handlePopState,
+  onBackFromChat,
+  openProfileModal,
+  closeProfileModal,
+  openNewChatModal,
+  closeNewChatModal,
+  parseLaunchParams,
+  handleServiceWorkerMessage,
+  resetNavigation,
+} = nav;
 
 function nextClientId(prefix: string): string {
   clientMsgSeq += 1;
@@ -237,7 +306,7 @@ async function onSelectConversation(conv: Conversation) {
   const loaded = await msgs.loadConversationMessages(
     token.value || '',
     targetUserId,
-    (mList) => e2ee.decryptMessageList(token.value || '', userId.value || 0, mList)
+    decryptForCurrentUser
   );
 
   if (Number(currentConversationId.value) !== Number(targetUserId)) return;
@@ -362,11 +431,6 @@ async function uploadImmediateFile(file: File, voiceDurationSec?: number, explic
   convs.loadConversationsList(token.value, messages);
 }
 
-function onSelectFile(file: File) {
-  if (!currentConversationId.value) return;
-  msgs.stageAttachments([file]);
-}
-
 async function onToggleVoice(options?: { silentShort?: boolean }) {
   if (!currentConversationId.value || uploadingFile.value || sendingVoice.value) {
     return;
@@ -412,7 +476,7 @@ async function onLoadOlder() {
   const older = await msgs.loadOlderMessages(
     token.value,
     currentConversationId.value,
-    (mList) => e2ee.decryptMessageList(token.value || '', userId.value || 0, mList)
+    decryptForCurrentUser
   );
 
   if (older && older.length > 0) {
@@ -434,7 +498,7 @@ async function onRefreshConversation(options: { keepScroll?: boolean } = {}) {
   const loaded = await msgs.loadConversationMessages(
     token.value,
     convUserId,
-    (mList) => e2ee.decryptMessageList(token.value || '', userId.value || 0, mList),
+    decryptForCurrentUser,
     { silent: true }
   );
   const latest = loaded.length ? loaded[loaded.length - 1] : null;
@@ -449,40 +513,19 @@ async function onRefreshConversation(options: { keepScroll?: boolean } = {}) {
   }
 }
 
-function onConvPullStart(event: TouchEvent | MouseEvent, containerEl: HTMLElement | null) {
-  convs.handleConvPullStart(event, containerEl);
-}
-
-function onConvPullMove(event: TouchEvent | MouseEvent) {
-  convs.handleConvPullMove(event);
-}
-
 function onConvPullEnd() {
   convs.handleConvPullEnd(async () => {
     if (!token.value) return;
-    await convs.loadConversationsList(token.value, messages);
-    if (userId.value) {
-      await convs.hydrateEncryptedConversationPreviews(
-        token.value,
-        messages,
-        (mList) => e2ee.decryptMessageList(token.value!, userId.value!, mList)
-      );
-    }
+    await convs.loadConversationsList(
+      token.value,
+      messages,
+      userId.value ? decryptForCurrentUser : undefined
+    );
   });
 }
 function onPullStart(event: TouchEvent | MouseEvent) {
   const container = chatPanelRef.value?.getContainerEl?.() || null;
   msgs.handlePullStart(event, container, currentConversationId.value);
-}
-
-function onPullMove(event: TouchEvent | MouseEvent) {
-  msgs.handlePullMove(event);
-}
-
-function onPullEnd() {
-  msgs.handlePullEnd(async () => {
-    await onRefreshConversation({ keepScroll: false });
-  });
 }
 
 async function saveCallLog(otherUserId: number, logText: string) {
@@ -533,29 +576,8 @@ async function onCopyMessage(msg: Message) {
   msgs.closeMessageContextMenu();
   const text = msg.content || '';
   if (!text.trim()) return;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      toast.showToast('کپی شد');
-      return;
-    }
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    if (ok) {
-      toast.showToast('کپی شد');
-    } else {
-      toast.showToast('خطا در کپی پیام', 'error');
-    }
-  } catch {
-    toast.showToast('خطا در کپی پیام', 'error');
-  }
+  const copied = await copyTextToClipboard(text);
+  toast.showToast(copied ? 'کپی شد' : 'خطا در کپی پیام', copied ? 'info' : 'error');
 }
 
 async function onDeleteMessage(msg: Message) {
@@ -571,15 +593,7 @@ async function onDeleteMessage(msg: Message) {
   if (!ok) return;
   try {
     await msgs.deleteMessageById(token.value, currentConversationId.value, msg.id);
-    const conv = findByUserId(conversations.value, currentConversationId.value);
-    if (conv && conv.last_message && Number(conv.last_message.id) === Number(msg.id)) {
-      const remaining = messages[currentConversationId.value] || [];
-      const nextLast = remaining[remaining.length - 1] || null;
-      conv.last_message = nextLast;
-      conv.last_message_at = nextLast?.created_at || '';
-      conv.last_message_preview = nextLast?.file_name || nextLast?.content?.trim() || '';
-      convs.sortList(messages);
-    }
+    convs.syncConversationAfterMessageDelete(currentConversationId.value, msg.id, messages);
     toast.showToast('پیام حذف شد', 'success');
   } catch {
     toast.showToast('خطا در حذف پیام', 'error');
@@ -591,10 +605,6 @@ function onReplyMessage(msg: Message) {
   if (!msg.id) return;
   msgs.setReplyTarget(msg);
   nextTick(() => chatPanelRef.value?.focusInput());
-}
-
-function onCancelReply() {
-  msgs.clearReplyTarget();
 }
 
 async function onToggleReaction(msg: Message, emoji: string) {
@@ -701,16 +711,10 @@ function onOpenMessageMenu(anchor: MenuAnchor, msg: Message) {
   msgs.openMessageContextMenu(anchor, msg);
 }
 
-function onGlobalScroll(event: Event) {
-  if (!messageContextMenu.show && !conversationMenu.show) return;
-  const target = event.target;
-  if (target instanceof Element && target.closest('.context-menu')) return;
-  closeAllContextMenus();
-}
-
-function onGlobalClick() {
-  closeAllContextMenus();
-}
+useGlobalMenuDismissal(
+  () => messageContextMenu.show || conversationMenu.show,
+  closeAllContextMenus
+);
 
 let isAuthenticating = false;
 
@@ -737,7 +741,7 @@ async function onAuthenticated() {
       await convs.hydrateEncryptedConversationPreviews(
         token.value,
         messages,
-        (mList) => e2ee.decryptMessageList(token.value!, userId.value!, mList)
+        decryptForCurrentUser
       );
     }
   } finally {
@@ -774,63 +778,6 @@ function handleAutoAnswer(callerId: number | null) {
   }
 }
 
-function handleServiceWorkerMessage(event: MessageEvent) {
-  if (event.data?.type === 'auto_answer') {
-    const callerId = event.data.caller_id ? Number(event.data.caller_id) : null;
-    handleAutoAnswer(callerId);
-  } else if (event.data?.type === 'open_chat') {
-    const targetId = Number(event.data.user_id);
-    if (targetId && isAuthed.value) {
-      restoreConversationById(targetId);
-    }
-  } else if (event.data?.type === 'push_subscription_changed') {
-    if (token.value && event.data.subscription) {
-      syncPushSubscription(API_URL, token.value, event.data.subscription).catch(() => {});
-    }
-  }
-}
-
-function parseCallQueryParams() {
-  if (typeof window === 'undefined') return;
-  const params = new URLSearchParams(window.location.search);
-  const callFrom = params.get('call_from');
-  const isAutoAnswer = params.get('auto_answer') === '1';
-  const sharedParts = [params.get('title'), params.get('text'), params.get('url')]
-    .map((v) => (v || '').trim())
-    .filter(Boolean);
-
-  if (sharedParts.length > 0) {
-    const sharedText = sharedParts.join('\n');
-    if (currentConversationId.value) {
-      messageText.value = messageText.value.trim()
-        ? `${messageText.value}\n${sharedText}`
-        : sharedText;
-    } else {
-      pendingShareText.value = sharedText;
-      toast.showToast('متن اشتراک‌گذاری‌شده آماده است؛ گفتگو را انتخاب کنید');
-    }
-  }
-
-  if (callFrom) {
-    const callerId = Number(callFrom);
-    if (callerId && isAutoAnswer) {
-      handleAutoAnswer(callerId);
-    }
-  }
-
-  if (callFrom || params.has('auto_answer') || params.has('call_type') || sharedParts.length > 0 || params.has('title') || params.has('text') || params.has('url')) {
-    params.delete('call_from');
-    params.delete('auto_answer');
-    params.delete('call_type');
-    params.delete('title');
-    params.delete('text');
-    params.delete('url');
-    const newSearch = params.toString();
-    const newPath = window.location.pathname + (newSearch ? `?${newSearch}` : '') + window.location.hash;
-    window.history.replaceState(window.history.state, '', newPath);
-  }
-}
-
 watch(
   () => incomingCall.value,
   (callVal) => {
@@ -847,180 +794,8 @@ watch(
   }
 );
 
-let hasInAppChatHistory = false;
-
-function pushHistory(type: 'chat' | 'modal' | 'home', name: string) {
-  if (typeof window === 'undefined') return;
-  let targetPath = '/';
-  if (type === 'chat' && name) {
-    targetPath = `/chat/${name}`;
-  } else if (type === 'modal' && name === 'profile') {
-    targetPath = '/profile';
-  } else if (type === 'modal' && name === 'new-chat') {
-    targetPath = '/new-chat';
-  } else if (type === 'home') {
-    targetPath = '/';
-  }
-
-  if (window.location.pathname === targetPath) return;
-
-  if (type === 'chat' && window.location.pathname.startsWith('/chat/')) {
-    window.history.replaceState({ type, name, timestamp: Date.now() }, '', targetPath);
-  } else {
-    if (type === 'chat') {
-      hasInAppChatHistory = true;
-    } else if (type === 'home') {
-      hasInAppChatHistory = false;
-    }
-    window.history.pushState({ type, name, timestamp: Date.now() }, '', targetPath);
-  }
-}
-
-function leaveCurrentConversation() {
-  if (currentConversationId.value != null) {
-    msgs.draftsByUser[Number(currentConversationId.value)] = messageText.value;
-    messageText.value = '';
-  }
-  if (msgs.recordingVoice.value) {
-    msgs.cleanupVoiceRecorder();
-  }
-  msgs.clearReplyTarget();
-  msgs.resetPullToRefresh();
-  msgs.closeMessageContextMenu();
-  firstUnreadMessageId.value = null;
-  convs.closeConversation();
-}
-
-async function restoreConversationById(targetUserId: number) {
-  const existing = findByUserId(conversations.value, targetUserId);
-  if (existing) {
-    await onSelectConversation(existing);
-  } else {
-    const stubConv: Conversation = {
-      id: 0,
-      user_id: targetUserId,
-      username: `user_${targetUserId}`,
-      display_name: `کاربر ${targetUserId}`,
-      last_message_at: '',
-      last_message_preview: '',
-      unread_count: 0,
-      is_online: false,
-    };
-    await onSelectConversation(stubConv);
-  }
-}
-
-async function restoreRouteFromUrl() {
-  if (typeof window === 'undefined') return;
-  const path = window.location.pathname;
-
-  if (path === '/profile') {
-    isProfileModalOpen.value = true;
-  } else if (path === '/new-chat') {
-    showNewChatModal.value = true;
-  } else {
-    const chatMatch = path.match(/^\/chat\/(\d+)/);
-    if (chatMatch) {
-      const targetUserId = parseInt(chatMatch[1], 10);
-      if (targetUserId) {
-        await restoreConversationById(targetUserId);
-      }
-    }
-  }
-}
-
-async function handlePopState() {
-  if (messageContextMenu.show || conversationMenu.show) {
-    msgs.closeMessageContextMenu();
-    convs.closeConversationMenu();
-  }
-
-  // If browser back was pressed while a modal was open, close all modals
-  if (isProfileModalOpen.value || showNewChatModal.value || showRulesModal.value) {
-    isProfileModalOpen.value = false;
-    showNewChatModal.value = false;
-    showRulesModal.value = false;
-  }
-
-  const path = typeof window !== 'undefined' ? window.location.pathname : '/';
-
-  if (path === '/profile') {
-    isProfileModalOpen.value = true;
-    return;
-  }
-
-  if (path === '/new-chat') {
-    showNewChatModal.value = true;
-    return;
-  }
-
-  const chatMatch = path.match(/^\/chat\/(\d+)/);
-  if (chatMatch) {
-    const targetUserId = parseInt(chatMatch[1], 10);
-    if (targetUserId) {
-      if (currentConversationId.value !== targetUserId) {
-        await restoreConversationById(targetUserId);
-      } else {
-        chatListOpen.value = false;
-      }
-    }
-  } else {
-    hasInAppChatHistory = false;
-    if (currentConversationId.value || !chatListOpen.value) {
-      leaveCurrentConversation();
-    }
-  }
-}
-
-function onBackFromChat() {
-  if (typeof window !== 'undefined' && hasInAppChatHistory && window.location.pathname.startsWith('/chat/')) {
-    hasInAppChatHistory = false;
-    window.history.back();
-    return;
-  }
-  hasInAppChatHistory = false;
-  leaveCurrentConversation();
-  if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-    window.history.replaceState({ type: 'home', name: '' }, '', '/');
-  }
-}
-
-function openProfileModal() {
-  isProfileModalOpen.value = true;
-  pushHistory('modal', 'profile');
-}
-
-function closeProfileModal() {
-  isProfileModalOpen.value = false;
-  if (typeof window !== 'undefined' && window.location.pathname === '/profile') {
-    const targetPath = currentConversationId.value ? `/chat/${currentConversationId.value}` : '/';
-    window.history.replaceState(
-      { type: currentConversationId.value ? 'chat' : 'home', name: String(currentConversationId.value || '') },
-      '',
-      targetPath
-    );
-  }
-}
-
-function openNewChatModal() {
-  showNewChatModal.value = true;
-  pushHistory('modal', 'new-chat');
-}
-
-function closeNewChatModal() {
-  showNewChatModal.value = false;
-  if (typeof window !== 'undefined' && window.location.pathname === '/new-chat') {
-    const targetPath = currentConversationId.value ? `/chat/${currentConversationId.value}` : '/';
-    window.history.replaceState(
-      { type: currentConversationId.value ? 'chat' : 'home', name: String(currentConversationId.value || '') },
-      '',
-      targetPath
-    );
-  }
-}
-
 function resetAuthenticatedState() {
-  hasInAppChatHistory = false;
+  resetNavigation();
   call.endCall({ isInitiator: true });
   ws.closeWebSocket(true);
   leaveCurrentConversation();
@@ -1033,18 +808,15 @@ function resetAuthenticatedState() {
   isProfileModalOpen.value = false;
   showNewChatModal.value = false;
   searchQuery.value = '';
-  pendingShareText.value = '';
   updateAppBadge(0);
 }
 
 watch(
-  [() => isAuthed.value, () => conversations.value.map((c) => c.unread_count || 0)],
-  ([authed, counts]) => {
-    if (!authed) {
-      updateAppBadge(0);
-      return;
-    }
-    const total = counts.reduce((sum, n) => sum + Number(n || 0), 0);
+  () =>
+    isAuthed.value
+      ? conversations.value.reduce((sum, c) => sum + Number(c.unread_count || 0), 0)
+      : 0,
+  (total) => {
     updateAppBadge(total);
   },
   { immediate: true }
@@ -1068,10 +840,6 @@ function onLogout() {
 // Lifecycle Hooks
 onMounted(async () => {
   setUnauthorizedHandler(onLogout);
-  window.addEventListener('click', onGlobalClick);
-  window.addEventListener('contextmenu', onGlobalClick);
-  window.addEventListener('resize', onGlobalClick);
-  window.addEventListener('scroll', onGlobalScroll, { capture: true, passive: true });
   window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
   window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
   window.addEventListener('popstate', handlePopState);
@@ -1079,7 +847,7 @@ onMounted(async () => {
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
   }
-  parseCallQueryParams();
+  parseLaunchParams();
   await fetchAppVersion();
 
   if (isAuthed.value) {
@@ -1090,10 +858,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   setUnauthorizedHandler(null);
-  window.removeEventListener('click', onGlobalClick);
-  window.removeEventListener('contextmenu', onGlobalClick);
-  window.removeEventListener('resize', onGlobalClick);
-  window.removeEventListener('scroll', onGlobalScroll, true);
   window.removeEventListener('popstate', handlePopState);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -1158,8 +922,8 @@ onBeforeUnmount(() => {
           @open-new-chat="openNewChatModal"
           @close-new-chat="closeNewChatModal"
           @select-new-chat-user="onSelectNewChatUser"
-          @pull-start="onConvPullStart"
-          @pull-move="onConvPullMove"
+          @pull-start="convs.handleConvPullStart"
+          @pull-move="convs.handleConvPullMove"
           @pull-end="onConvPullEnd"
         />
 
@@ -1200,10 +964,10 @@ onBeforeUnmount(() => {
           @reply-message="onReplyMessage"
           @react-message="onToggleReaction"
           @toggle-reaction="onToggleReaction"
-          @cancel-reply="onCancelReply"
+          @cancel-reply="msgs.clearReplyTarget"
           @send-message="onSendMessage"
           @typing="onTyping"
-          @select-file="onSelectFile"
+          @select-file="(f) => currentConversationId && msgs.stageAttachments([f])"
           @remove-attachment="msgs.removePendingAttachment"
           @cancel-upload="msgs.cancelUpload"
           @toggle-voice="onToggleVoice"
@@ -1214,13 +978,14 @@ onBeforeUnmount(() => {
           @cancel-voice="msgs.cleanupVoiceRecorder"
           @messages-scroll="onMessagesScroll"
           @pull-start="onPullStart"
-          @pull-move="onPullMove"
-          @pull-end="onPullEnd"
+          @pull-move="msgs.handlePullMove"
+          @pull-end="() => msgs.handlePullEnd(() => onRefreshConversation({ keepScroll: false }))"
         />
       </div>
 
       <!-- Profile & Settings Modal -->
       <ProfileModal
+        v-if="hasOpenedProfileModal || isProfileModalOpen"
         :is-open="isProfileModalOpen"
         :app-version="appVersion"
         @close="closeProfileModal"

@@ -122,25 +122,45 @@ function encodePublicJwk(jwk: JsonWebKey): string {
   return utf8ToBase64Url(JSON.stringify(sanitizePublicECDHJwk(jwk)));
 }
 
+let cachedPrivateKeyId = '';
+let cachedPrivateCryptoKey: CryptoKey | null = null;
+const publicCryptoKeyCache = new Map<string, CryptoKey>();
+const MAX_PUBLIC_KEY_CACHE = 200;
+
 async function importECDHPrivateKey(privateJwk: JsonWebKey): Promise<CryptoKey> {
-  return getCrypto().subtle.importKey(
+  const cacheId = `${privateJwk.x || ''}:${privateJwk.y || ''}:${privateJwk.d || ''}`;
+  if (cachedPrivateCryptoKey && cachedPrivateKeyId === cacheId) {
+    return cachedPrivateCryptoKey;
+  }
+  const key = await getCrypto().subtle.importKey(
     'jwk',
     privateJwk,
     { name: 'ECDH', namedCurve: 'P-256' },
     false,
     ['deriveBits']
   );
+  cachedPrivateKeyId = cacheId;
+  cachedPrivateCryptoKey = key;
+  return key;
 }
 
 async function importECDHPublicKeyFromB64(encoded: string): Promise<CryptoKey> {
+  const cached = publicCryptoKeyCache.get(encoded);
+  if (cached) return cached;
   const publicJwk = sanitizePublicECDHJwk(JSON.parse(base64UrlToUtf8(encoded)));
-  return getCrypto().subtle.importKey(
+  const key = await getCrypto().subtle.importKey(
     'jwk',
     publicJwk,
     { name: 'ECDH', namedCurve: 'P-256' },
     false,
     []
   );
+  if (publicCryptoKeyCache.size >= MAX_PUBLIC_KEY_CACHE) {
+    const oldest = publicCryptoKeyCache.keys().next().value;
+    if (oldest !== undefined) publicCryptoKeyCache.delete(oldest);
+  }
+  publicCryptoKeyCache.set(encoded, key);
+  return key;
 }
 
 async function importAesGcmKey(rawBytes: BufferSource, usages: KeyUsage[]): Promise<CryptoKey> {

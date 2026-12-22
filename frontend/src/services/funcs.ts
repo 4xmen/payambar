@@ -44,14 +44,17 @@ export function updateMessageStatus(
   messageId: number,
   newStatus: string
 ): boolean {
-  const allMsgs = Object.values(messages).flat();
-  const msg = allMsgs.find((m) => Number(m.id) === Number(messageId));
-  if (msg) {
-    // Statuses only move forward: a late 'delivered' must not undo 'read'.
-    if (statusRank(newStatus) >= statusRank(msg.status)) {
-      msg.status = newStatus;
+  const targetId = Number(messageId);
+  for (const list of Object.values(messages)) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const msg = list[i];
+      if (Number(msg.id) === targetId) {
+        if (statusRank(newStatus) >= statusRank(msg.status)) {
+          msg.status = newStatus;
+        }
+        return true;
+      }
     }
-    return true;
   }
   return false;
 }
@@ -372,4 +375,26 @@ export function normalizeSearchUser(user: any): SearchUser {
     isOnline: Boolean(user?.is_online),
     nameLabel: displayName || username || '?',
   };
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text.trim() || typeof document === 'undefined') return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }

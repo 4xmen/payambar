@@ -1,4 +1,5 @@
 import { nextTick, reactive, ref } from 'vue';
+import type { Message } from '../types';
 import { WS_URL } from '../services/api';
 import { canConnect, createConnection, reconnectDelay, shouldReconnect } from '../services/ws';
 import { updateMessageStatus } from '../services/funcs';
@@ -68,6 +69,10 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       clearTimeout(wsPongTimeoutTimer);
       wsPongTimeoutTimer = null;
     }
+  }
+
+  function decryptMessages(list: Message[]): Promise<Message[]> {
+    return e2ee.decryptMessageList(auth.token.value || '', auth.userId.value || 0, list);
   }
 
   function sendWsJson(payload: Record<string, unknown>) {
@@ -239,9 +244,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         options?.onConnected?.();
         startHeartbeat(socket);
         if (shouldRefresh && auth.token.value) {
-          const decryptFn = (mList: any[]) =>
-            e2ee.decryptMessageList(auth.token.value || '', auth.userId.value || 0, mList);
-          void convs.loadConversationsList(auth.token.value, msgs.messages, decryptFn);
+          void convs.loadConversationsList(auth.token.value, msgs.messages, decryptMessages);
           if (convs.currentConversationId.value) {
             options?.onReconnectRefreshChat?.(Number(convs.currentConversationId.value));
           }
@@ -404,15 +407,11 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
           }
         } else {
           sendWsJson({ type: 'mark_delivered', message_id: data.message_id });
-          const decryptFn = (mList: any[]) =>
-            e2ee.decryptMessageList(auth.token.value || '', auth.userId.value || 0, mList);
-          void convs.loadConversationsList(auth.token.value || '', msgs.messages, decryptFn);
+          void convs.loadConversationsList(auth.token.value || '', msgs.messages, decryptMessages);
         }
       } else {
         if (!findByUserId(convs.conversations.value, convUser) && auth.token.value) {
-          const decryptFn = (mList: any[]) =>
-            e2ee.decryptMessageList(auth.token.value || '', auth.userId.value || 0, mList);
-          void convs.loadConversationsList(auth.token.value, msgs.messages, decryptFn);
+          void convs.loadConversationsList(auth.token.value, msgs.messages, decryptMessages);
         }
         if (Number(convs.currentConversationId.value) === convUser) {
           nextTick(() => {

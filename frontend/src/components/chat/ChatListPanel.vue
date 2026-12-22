@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { defineAsyncComponent, ref } from 'vue';
 import type { Conversation, MenuAnchor, PullToRefreshState, SearchUser } from '../../types';
+import { useLazyMount } from '../../composables/useDialog';
 import UserProfileBar from './UserProfileBar.vue';
 import ConversationItem from './ConversationItem.vue';
 import ConversationContextMenu from './ConversationContextMenu.vue';
-import NewChatModal from './NewChatModal.vue';
+
+const NewChatModal = defineAsyncComponent(() => import('./NewChatModal.vue'));
 
 const searchQuery = defineModel<string>('searchQuery', { default: '' });
 
-defineProps<{
+const props = defineProps<{
   chatListOpen: boolean;
   avatarUrl: string | null;
   username: string | null;
@@ -46,6 +48,7 @@ const emit = defineEmits<{
 }>();
 
 const conversationsListRef = ref<HTMLDivElement | null>(null);
+const hasOpenedNewChatModal = useLazyMount(() => props.showNewChatModal);
 </script>
 
 <template>
@@ -202,7 +205,6 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
         :show="conversationMenu.show"
         :x="conversationMenu.x"
         :y="conversationMenu.y"
-        :trigger-el="conversationMenu.triggerEl"
         :conversation="conversationMenu.conversation"
         @mark-read="emit('mark-read-conversation', $event)"
         @delete="emit('delete-conversation', $event)"
@@ -211,6 +213,7 @@ const conversationsListRef = ref<HTMLDivElement | null>(null);
     </Teleport>
 
     <NewChatModal
+      v-if="hasOpenedNewChatModal || showNewChatModal"
       :is-open="showNewChatModal"
       :token="token"
       @close="emit('close-new-chat')"

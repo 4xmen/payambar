@@ -4,7 +4,6 @@ interface UseContextMenuOptions {
   show: Ref<boolean>;
   x: Ref<number>;
   y: Ref<number>;
-  triggerEl?: Ref<HTMLElement | null | undefined>;
   fallbackWidth: number;
   fallbackHeight: number;
   onClose: () => void;
@@ -13,6 +12,7 @@ interface UseContextMenuOptions {
 export function useContextMenu(options: UseContextMenuOptions) {
   const menuRef = ref<HTMLElement | null>(null);
   const pos = ref({ left: 8, top: 8, origin: 'top right' });
+  let previousFocusEl: HTMLElement | null = null;
 
   function updatePosition() {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
@@ -60,7 +60,8 @@ export function useContextMenu(options: UseContextMenuOptions) {
   }
 
   function closeAndRestoreFocus() {
-    const trigger = options.triggerEl?.value;
+    const trigger = previousFocusEl;
+    previousFocusEl = null;
     options.onClose();
     if (trigger && trigger.isConnected) {
       nextTick(() => trigger.focus());
@@ -77,6 +78,7 @@ export function useContextMenu(options: UseContextMenuOptions) {
     }
 
     if (event.key === 'Tab') {
+      previousFocusEl = null;
       options.onClose();
       return;
     }
@@ -114,8 +116,14 @@ export function useContextMenu(options: UseContextMenuOptions) {
 
   watch(
     [options.show, options.x, options.y],
-    ([isOpen]) => {
-      if (!isOpen) return;
+    ([isOpen], [wasOpen]) => {
+      if (!isOpen) {
+        previousFocusEl = null;
+        return;
+      }
+      if (!wasOpen && typeof document !== 'undefined') {
+        previousFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      }
       updatePosition();
       nextTick(() => {
         updatePosition();
@@ -132,4 +140,30 @@ export function useContextMenu(options: UseContextMenuOptions) {
     menuRef,
     pos,
   };
+}
+
+export function useGlobalMenuDismissal(
+  isAnyMenuOpen: () => boolean,
+  onDismiss: () => void
+) {
+  function onScroll(event: Event) {
+    if (!isAnyMenuOpen()) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('.context-menu')) return;
+    onDismiss();
+  }
+
+  onMounted(() => {
+    window.addEventListener('click', onDismiss);
+    window.addEventListener('contextmenu', onDismiss);
+    window.addEventListener('resize', onDismiss);
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  });
+
+  onUnmounted(() => {
+    window.removeEventListener('click', onDismiss);
+    window.removeEventListener('contextmenu', onDismiss);
+    window.removeEventListener('resize', onDismiss);
+    window.removeEventListener('scroll', onScroll, true);
+  });
 }

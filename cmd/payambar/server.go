@@ -119,6 +119,7 @@ func RunServer(cfg *config.Config) error {
 	router.Use(gin.Logger())
 	router.Use(middlewares.PanicRecovery())
 	router.Use(middlewares.Cors(cfg.CORSOrigins))
+	router.Use(middlewares.Gzip())
 	router.Use(middlewares.Firewall())
 	router.MaxMultipartMemory = cfg.MaxUploadSize
 
@@ -179,7 +180,14 @@ func RunServer(cfg *config.Config) error {
 	}
 
 	// Serve uploaded files from configured storage path
-	router.Static("/api/files", cfg.FileStoragePath)
+	filesGroup := router.Group("/api/files")
+	filesGroup.Use(func(c *gin.Context) {
+		if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		c.Next()
+	})
+	filesGroup.Static("", cfg.FileStoragePath)
 
 	// WebSocket endpoint
 	router.GET("/ws", authHandler.AuthMiddleware(), hub.HandleWebSocket)

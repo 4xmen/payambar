@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { MenuAnchor, Message, PullToRefreshState } from '../../types';
 import MessageItem from './MessageItem.vue';
 import { dayKey, formatDayLabel } from '../../services/funcs';
@@ -57,6 +57,7 @@ onBeforeUnmount(() => {
 const knownMessageIds = ref<Set<string | number>>(new Set());
 const liveMessageIds = ref<Set<string | number>>(new Set());
 const isInitialLoadDone = ref<boolean>(false);
+let liveClearTimer: ReturnType<typeof setTimeout> | null = null;
 
 function getMsgKey(msg: Message): string | number {
   return msg.client_message_id || msg.id || '';
@@ -67,12 +68,23 @@ function isLiveMessage(msg: Message): boolean {
   return Boolean(key && liveMessageIds.value.has(key));
 }
 
+function markAllKnown(list: Message[]) {
+  for (const m of list) {
+    const key = getMsgKey(m);
+    if (key) knownMessageIds.value.add(key);
+  }
+}
+
 watch(
   () => props.currentConversationId,
   () => {
     knownMessageIds.value.clear();
     liveMessageIds.value.clear();
     isInitialLoadDone.value = false;
+    if (liveClearTimer) {
+      clearTimeout(liveClearTimer);
+      liveClearTimer = null;
+    }
   }
 );
 
@@ -80,10 +92,7 @@ watch(
   () => props.loadingMessages,
   (loading) => {
     if (!loading && !isInitialLoadDone.value && props.currentConversationId) {
-      for (const m of props.messages) {
-        const key = getMsgKey(m);
-        if (key) knownMessageIds.value.add(key);
-      }
+      markAllKnown(props.messages);
       isInitialLoadDone.value = true;
     }
   }
@@ -96,36 +105,69 @@ watch(
 
     if (!isInitialLoadDone.value) {
       if (!props.loadingMessages) {
-        for (const m of newMsgs) {
-          const key = getMsgKey(m);
-          if (key) knownMessageIds.value.add(key);
-        }
+        markAllKnown(newMsgs);
         isInitialLoadDone.value = true;
       }
       return;
     }
 
     if (props.loadingOlderMessages) {
-      for (const m of newMsgs) {
-        const key = getMsgKey(m);
-        if (key) knownMessageIds.value.add(key);
-      }
+      markAllKnown(newMsgs);
       return;
     }
 
-    for (const m of newMsgs) {
-      const key = getMsgKey(m);
-      if (key && !knownMessageIds.value.has(key)) {
-        knownMessageIds.value.add(key);
-        liveMessageIds.value.add(key);
-        setTimeout(() => {
-          liveMessageIds.value.delete(key);
-        }, 1000);
-      }
+    const addedKeys: Array<string | number> = [];
+    for (let i = newMsgs.length - 1; i >= 0; i--) {
+      const key = getMsgKey(newMsgs[i]);
+      if (!key) continue;
+      if (knownMessageIds.value.has(key)) break;
+      knownMessageIds.value.add(key);
+      liveMessageIds.value.add(key);
+      addedKeys.push(key);
+    }
+    if (addedKeys.length > 0) {
+      if (liveClearTimer) clearTimeout(liveClearTimer);
+      liveClearTimer = setTimeout(() => {
+        liveMessageIds.value.clear();
+        liveClearTimer = null;
+      }, 1000);
     }
   },
   { immediate: true }
 );
+
+onBeforeUnmount(() => {
+  if (liveClearTimer) clearTimeout(liveClearTimer);
+});
+
+const messageById = computed(() => {
+  const map = new Map<number, Message>();
+  for (const m of props.messages) {
+    if (m.id != null) map.set(Number(m.id), m);
+  }
+  return map;
+});
+
+const showStatusByIndex = computed<boolean[]>(() => {
+  const list = props.messages;
+  const myId = props.myUserId;
+  const out = new Array<boolean>(list.length);
+  if (myId == null) {
+    out.fill(false);
+    return out;
+  }
+  let nextMyStatus: string | undefined;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    if (Number(m?.sender_id) === Number(myId)) {
+      out[i] = nextMyStatus === undefined ? true : nextMyStatus !== m.status;
+      nextMyStatus = m.status;
+    } else {
+      out[i] = false;
+    }
+  }
+  return out;
+});
 
 function isMenuOpenMessage(msg: Message): boolean {
   const active = props.activeMenuMessage;
@@ -238,6 +280,8 @@ defineExpose({
         :peer-name="peerName"
         :is-live="isLiveMessage(msg)"
         :is-menu-open="isMenuOpenMessage(msg)"
+        :reply-target="msg.reply_to_id ? messageById.get(Number(msg.reply_to_id)) : undefined"
+        :show-status="showStatusByIndex[index]"
         :grouped-with-prev="!showDaySeparator(index) && sameGroup(messages[index - 1], msg)"
         :grouped-with-next="index + 1 < messages.length && !showDaySeparator(index + 1) && sameGroup(msg, messages[index + 1])"
         @open-menu="(anchor, m) => emit('open-message-menu', anchor, m)"

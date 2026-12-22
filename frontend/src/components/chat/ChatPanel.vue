@@ -21,7 +21,6 @@ const props = defineProps<{
     show: boolean;
     x: number;
     y: number;
-    triggerEl?: HTMLElement | null;
     message: Message | null;
   };
   pullToRefresh: PullToRefreshState;
@@ -313,7 +312,6 @@ defineExpose({
         :show="messageContextMenu.show"
         :x="messageContextMenu.x"
         :y="messageContextMenu.y"
-        :trigger-el="messageContextMenu.triggerEl"
         :message="messageContextMenu.message"
         :my-user-id="myUserId"
         @copy="emit('copy-message', $event)"

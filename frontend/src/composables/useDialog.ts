@@ -1,4 +1,4 @@
-import { shallowRef, type Ref } from 'vue';
+import { shallowRef, watch, type Ref, type WatchSource } from 'vue';
 
 let cachedDisplayTransitionSupport: boolean | undefined;
 
@@ -137,4 +137,16 @@ export function useDialog(dialogRef: Ref<HTMLDialogElement | null>) {
     onDialogPointerDown,
     onDialogClick,
   };
+}
+
+export function useLazyMount(isOpen: WatchSource<boolean>) {
+  const shouldMount = shallowRef(false);
+  watch(
+    isOpen,
+    (open) => {
+      if (open) shouldMount.value = true;
+    },
+    { immediate: true }
+  );
+  return shouldMount;
 }

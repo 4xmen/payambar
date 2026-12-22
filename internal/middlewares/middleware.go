@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/4xmen/payambar/pkg/i18n"
@@ -64,10 +65,19 @@ func RateLimitMiddleware(limiterInstance *limiter.Limiter) gin.HandlerFunc {
 	}
 }
 
+var errorLogBufPool = sync.Pool{
+	New: func() interface{} {
+		return bytes.NewBuffer(make([]byte, 0, 512))
+	},
+}
+
 func ServerErrorLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
-		blw := &responseBodyWriter{body: bytes.NewBuffer(nil), ResponseWriter: c.Writer}
+		buf := errorLogBufPool.Get().(*bytes.Buffer)
+		buf.Reset()
+		blw := &responseBodyWriter{body: buf, ResponseWriter: c.Writer}
+		origWriter := c.Writer
 		c.Writer = blw
 
 		c.Next()
@@ -81,9 +91,12 @@ func ServerErrorLogger() gin.HandlerFunc {
 				c.ClientIP(),
 				time.Since(start).Truncate(time.Millisecond),
 				c.Errors.ByType(gin.ErrorTypeAny).String(),
-				strings.TrimSpace(blw.body.String()),
+				strings.TrimSpace(buf.String()),
 			)
 		}
+		c.Writer = origWriter
+		buf.Reset()
+		errorLogBufPool.Put(buf)
 	}
 }
 

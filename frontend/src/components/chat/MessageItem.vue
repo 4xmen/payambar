@@ -11,17 +11,25 @@ import {
   shouldShowMessageStatus,
 } from '../../services/funcs';
 
-const props = defineProps<{
-  message: Message;
-  index: number;
-  allMessages: Message[];
-  myUserId: number | null;
-  peerName?: string;
-  isLive?: boolean;
-  isMenuOpen?: boolean;
-  groupedWithPrev?: boolean;
-  groupedWithNext?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    message: Message;
+    index: number;
+    allMessages: Message[];
+    myUserId: number | null;
+    peerName?: string;
+    isLive?: boolean;
+    isMenuOpen?: boolean;
+    replyTarget?: Message | null;
+    showStatus?: boolean | null;
+    groupedWithPrev?: boolean;
+    groupedWithNext?: boolean;
+  }>(),
+  {
+    replyTarget: null,
+    showStatus: null,
+  }
+);
 
 const emit = defineEmits<{
   (e: 'open-menu', anchor: MenuAnchor, msg: Message): void;
@@ -34,32 +42,43 @@ const emit = defineEmits<{
 
 const longPress = useLongPress((anchor) => emit('open-menu', anchor, props.message));
 
-const replyTarget = computed<Message | undefined>(() => {
+const resolvedReplyTarget = computed<Message | undefined>(() => {
   if (!props.message.reply_to_id) return undefined;
+  if (props.replyTarget != null) return props.replyTarget;
   return (props.allMessages || []).find(
     (m) => Number(m.id) === Number(props.message.reply_to_id)
   );
 });
 
 const replyAuthor = computed(() => {
-  if (!replyTarget.value) return 'پیام';
-  return Number(replyTarget.value.sender_id) === Number(props.myUserId)
+  if (!resolvedReplyTarget.value) return 'پیام';
+  return Number(resolvedReplyTarget.value.sender_id) === Number(props.myUserId)
     ? 'شما'
     : props.peerName || 'مخاطب';
 });
 
 const replyPreview = computed(() => {
-  if (!replyTarget.value) return 'پیام در دسترس نیست';
-  return getReplyPreviewText(replyTarget.value);
+  if (!resolvedReplyTarget.value) return 'پیام در دسترس نیست';
+  return getReplyPreviewText(resolvedReplyTarget.value);
 });
 
-const showStatus = computed(() =>
-  shouldShowMessageStatus(props.message, props.index, props.allMessages, props.myUserId)
+const resolvedShowStatus = computed(() =>
+  props.showStatus != null
+    ? props.showStatus
+    : shouldShowMessageStatus(props.message, props.index, props.allMessages, props.myUserId)
 );
 
-const showFooter = computed(() => !props.groupedWithNext || showStatus.value);
+const showFooter = computed(() => !props.groupedWithNext || resolvedShowStatus.value);
 
 const formattedTime = computed(() => formatTime(props.message.created_at));
+
+const linkSegments = computed(() =>
+  props.message.file_url ? [] : linkifyText(props.message.content)
+);
+
+const emojiOnly = computed(
+  () => !props.message.file_url && !props.message.reply_to_id && isEmojiOnly(props.message.content)
+);
 
 const statusTitle = computed(() => {
   if (props.message.id == null || props.message.status === 'sending') return 'در حال ارسال...';
@@ -77,8 +96,8 @@ function openMenuAtButton(event: MouseEvent) {
   const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   const rect = target?.getBoundingClientRect();
   const anchor: MenuAnchor = rect
-    ? { x: rect.left, y: rect.bottom, triggerEl: target }
-    : { x: event.clientX, y: event.clientY, triggerEl: target };
+    ? { x: rect.left, y: rect.bottom }
+    : { x: event.clientX, y: event.clientY };
   emit('open-menu', anchor, props.message);
 }
 
@@ -101,7 +120,7 @@ function onBubbleClickCapture(event: MouseEvent) {
         pressing: longPress.isPressing.value,
         'group-prev': groupedWithPrev,
         'group-next': groupedWithNext,
-        'emoji-only': !message.file_url && !message.reply_to_id && isEmojiOnly(message.content),
+        'emoji-only': emojiOnly,
       },
     ]"
   >
@@ -121,7 +140,7 @@ function onBubbleClickCapture(event: MouseEvent) {
           v-if="message.reply_to_id"
           type="button"
           class="reply-quote"
-          @click.stop="replyTarget && emit('jump-message', Number(message.reply_to_id))"
+          @click.stop="resolvedReplyTarget && emit('jump-message', Number(message.reply_to_id))"
         >
           <span class="reply-quote-label">{{ replyAuthor }}</span>
           <span class="reply-quote-text">{{ replyPreview }}</span>
@@ -135,7 +154,7 @@ function onBubbleClickCapture(event: MouseEvent) {
         />
 
         <template v-else>
-          <template v-for="(seg, i) in linkifyText(message.content)" :key="i"
+          <template v-for="(seg, i) in linkSegments" :key="i"
             ><a
               v-if="seg.href"
               :href="seg.href"
@@ -199,7 +218,7 @@ function onBubbleClickCapture(event: MouseEvent) {
     <div v-if="showFooter" class="message-footer">
       <div class="message-meta">
         <span
-          v-if="showStatus"
+          v-if="resolvedShowStatus"
           class="message-status"
           :class="'status-' + (message.id == null ? 'sending' : message.status)"
           :title="statusTitle"

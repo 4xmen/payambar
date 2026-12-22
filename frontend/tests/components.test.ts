@@ -1048,5 +1048,26 @@ describe('Component Unit Tests', () => {
       expect(wrapper.emitted('close')).toBeTruthy();
       wrapper.unmount();
     });
+
+    it('computes single status indicator per consecutive status group in MessagesContainer', () => {
+      const m1: Message = { id: 1, sender_id: 1, receiver_id: 2, content: 'a', status: 'read', created_at: '2026-02-23T10:00:00Z' };
+      const m2: Message = { id: 2, sender_id: 1, receiver_id: 2, content: 'b', status: 'read', created_at: '2026-02-23T10:01:00Z' };
+      const m3: Message = { id: 3, sender_id: 1, receiver_id: 2, content: 'c', status: 'sent', created_at: '2026-02-23T10:02:00Z' };
+      const wrapper = mount(MessagesContainer, {
+        props: {
+          currentConversationId: 2,
+          loadingMessages: false,
+          loadingOlderMessages: false,
+          hasMore: false,
+          messages: [m1, m2, m3],
+          myUserId: 1,
+          pullToRefresh: { startY: 0, currentY: 0, pulling: false, refreshing: false, threshold: 70, ready: false },
+        },
+      });
+      const items = wrapper.findAllComponents(MessageItem);
+      expect(items[0].find('.message-status').exists()).toBe(false);
+      expect(items[1].find('.message-status').exists()).toBe(true);
+      expect(items[2].find('.message-status').exists()).toBe(true);
+    });
   });
 });

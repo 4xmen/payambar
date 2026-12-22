@@ -21,7 +21,7 @@ func New(path string) (*DB, error) {
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	dsn = fmt.Sprintf("%s%s_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=ON&_synchronous=NORMAL&_cache_size=-64000", path, separator)
+	dsn = fmt.Sprintf("%s%s_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=ON&_synchronous=NORMAL&_cache_size=-64000&_temp_store=MEMORY&_mmap_size=268435456", path, separator)
 
 	conn, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -39,12 +39,13 @@ func New(path string) (*DB, error) {
 	_, _ = conn.Exec("PRAGMA synchronous=NORMAL")
 	_, _ = conn.Exec("PRAGMA foreign_keys = ON;")
 	_, _ = conn.Exec("PRAGMA cache_size=-64000")
+	_, _ = conn.Exec("PRAGMA temp_store=MEMORY")
+	_, _ = conn.Exec("PRAGMA mmap_size=268435456")
 
-	// Configure connection pool
-	conn.SetMaxOpenConns(25)
-	conn.SetMaxIdleConns(5)
-	conn.SetConnMaxLifetime(5 * time.Minute)
-	conn.SetConnMaxIdleTime(1 * time.Minute)
+	conn.SetMaxOpenConns(10)
+	conn.SetMaxIdleConns(10)
+	conn.SetConnMaxLifetime(30 * time.Minute)
+	conn.SetConnMaxIdleTime(5 * time.Minute)
 
 	db := &DB{conn: conn}
 
@@ -121,6 +122,7 @@ func (db *DB) migrate() error {
 
 	CREATE INDEX IF NOT EXISTS idx_messages_sender_receiver ON messages(sender_id, receiver_id);
 	CREATE INDEX IF NOT EXISTS idx_messages_pair_created ON messages(sender_id, receiver_id, created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_messages_pair_created_id ON messages(sender_id, receiver_id, created_at DESC, id DESC);
 	CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages(receiver_id);
 	CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(receiver_id, sender_id, read_at);

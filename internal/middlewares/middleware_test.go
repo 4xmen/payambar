@@ -1,9 +1,12 @@
 package middlewares
 
 import (
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,5 +174,50 @@ func TestServerErrorLogger(t *testing.T) {
 
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", w.Code)
+	}
+}
+
+func TestGzipMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	router := gin.New()
+	router.Use(Gzip())
+	router.GET("/api/messages", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"messages": strings.Repeat("hello ", 40)})
+	})
+	router.GET("/api/files/photo.png", func(c *gin.Context) {
+		c.Data(http.StatusOK, "image/png", []byte("pngdata"))
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/messages", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	if w.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip Content-Encoding, got %q", w.Header().Get("Content-Encoding"))
+	}
+	gzReader, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	defer gzReader.Close()
+	raw, err := io.ReadAll(gzReader)
+	if err != nil {
+		t.Fatalf("io.ReadAll: %v", err)
+	}
+	if !strings.Contains(string(raw), "hello") {
+		t.Fatalf("unexpected decoded body: %s", string(raw))
+	}
+
+	reqBin := httptest.NewRequest(http.MethodGet, "/api/files/photo.png", nil)
+	reqBin.Header.Set("Accept-Encoding", "gzip")
+	wBin := httptest.NewRecorder()
+	router.ServeHTTP(wBin, reqBin)
+	if wBin.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("expected no gzip on binary file, got %q", wBin.Header().Get("Content-Encoding"))
 	}
 }

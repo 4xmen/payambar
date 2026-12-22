@@ -1779,6 +1779,8 @@ dialog.modal[open] .confirm-modal-card {
     flex-direction: column;
     width: 100%;
     margin-bottom: 0.75rem;
+    content-visibility: auto;
+    contain-intrinsic-size: 0 72px;
 }
 
 .message.sent {
@@ -3386,9 +3388,7 @@ dialog.modal[open] .confirm-modal-card {
 }
 
 .day-separator span {
-    background: var(--surface-glass-strong);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: var(--surface);
     color: var(--muted);
     border: 1px solid var(--border-subtle);
     box-shadow: var(--shadow-xs);
@@ -3508,7 +3508,7 @@ dialog.modal[open] .confirm-modal-card {
     font-variant-numeric: tabular-nums;
 }
 
-.conversation-item:has(.unread-badge) .conversation-preview {
+.conversation-item.has-unread .conversation-preview {
     color: var(--ink-secondary);
     font-weight: 600;
 }

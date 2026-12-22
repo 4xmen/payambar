@@ -262,14 +262,15 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 				ON cp1.conversation_id = c.id AND cp1.user_id = ?
 			INNER JOIN conversation_participants cp2
 				ON cp2.conversation_id = c.id AND cp2.user_id = ?
-			WHERE (
-				SELECT COUNT(*)
-				FROM conversation_participants cp
-				WHERE cp.conversation_id = c.id
-			) = 2
+			WHERE NOT EXISTS (
+				SELECT 1
+				FROM conversation_participants cp3
+				WHERE cp3.conversation_id = c.id
+				  AND cp3.user_id NOT IN (?, ?)
+			)
 		)
 		`,
-		currentUserID, otherUserID,
+		currentUserID, otherUserID, currentUserID, otherUserID,
 	).Scan(&convExists); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to check conversation")})
 		return
@@ -279,16 +280,34 @@ func (h *MessageHandler) GetConversation(c *gin.Context) {
 		return
 	}
 
-	// Get messages between the two users with file attachments in single query (fixes N+1)
+	const messageColumns = `id, client_message_id, sender_id, receiver_id, content, encrypted, e2ee_v, alg, sender_device_id, key_id, iv, ciphertext, aad, eph_pub, e2ee_envelopes, status, created_at, delivered_at, read_at, reply_to_id`
+	innerLimit := limit + offset
 	rows, err := h.db.QueryContext(ctx, `
 		SELECT m.id, m.client_message_id, m.sender_id, m.receiver_id, m.content, m.encrypted, m.e2ee_v, m.alg, m.sender_device_id, m.key_id, m.iv, m.ciphertext, m.aad, m.eph_pub, m.e2ee_envelopes,
 		       m.status, m.created_at, m.delivered_at, m.read_at, m.reply_to_id, f.file_name, f.file_path, f.content_type, f.file_size
-		FROM messages m
+		FROM (
+			SELECT `+messageColumns+`
+			FROM (
+				SELECT `+messageColumns+`
+				FROM messages
+				WHERE sender_id = ? AND receiver_id = ?
+				ORDER BY created_at DESC, id DESC
+				LIMIT ?
+			)
+			UNION ALL
+			SELECT `+messageColumns+`
+			FROM (
+				SELECT `+messageColumns+`
+				FROM messages
+				WHERE sender_id = ? AND receiver_id = ?
+				ORDER BY created_at DESC, id DESC
+				LIMIT ?
+			)
+		) m
 		LEFT JOIN files f ON f.message_id = m.id
-		WHERE (m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?)
 		ORDER BY m.created_at DESC, m.id DESC
 		LIMIT ? OFFSET ?
-	`, currentUserID, otherUserID, otherUserID, currentUserID, limit, offset)
+	`, currentUserID, otherUserID, innerLimit, otherUserID, currentUserID, innerLimit, limit, offset)
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to fetch messages")})
@@ -380,11 +399,12 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 			ON me.conversation_id = c.id AND me.user_id = ?
 		INNER JOIN conversation_participants other
 			ON other.conversation_id = c.id AND other.user_id != ?
-		WHERE (
-			SELECT COUNT(*)
-			FROM conversation_participants cp
-			WHERE cp.conversation_id = c.id
-		) = 2
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM conversation_participants cp3
+			WHERE cp3.conversation_id = c.id
+			  AND cp3.user_id NOT IN (me.user_id, other.user_id)
+		)
 	`, currentUserID, currentUserID)
 
 	if err != nil {
@@ -1130,13 +1150,13 @@ func (h *MessageHandler) GetUsers(c *gin.Context) {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(searchQuery)
 		pattern := "%" + escaped + "%"
 		rows, err = h.db.QueryContext(ctx, `
-			SELECT id, username, display_name, avatar_url, created_at FROM users 
+			SELECT id, username, display_name, avatar_url FROM users 
 			WHERE id != ? AND (username LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')
 			ORDER BY username LIMIT 20
 		`, userID, pattern, pattern)
 	} else {
 		rows, err = h.db.QueryContext(ctx, `
-			SELECT id, username, display_name, avatar_url, created_at FROM users WHERE id != ? ORDER BY username LIMIT 20
+			SELECT id, username, display_name, avatar_url FROM users WHERE id != ? ORDER BY username LIMIT 20
 		`, userID)
 	}
 
@@ -1157,7 +1177,7 @@ func (h *MessageHandler) GetUsers(c *gin.Context) {
 	users := make([]UserWithOnline, 0, 20)
 	for rows.Next() {
 		var user models.User
-		if err := rows.Scan(&user.ID, &user.Username, &user.DisplayName, &user.AvatarURL, &user.CreatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Username, &user.DisplayName, &user.AvatarURL); err != nil {
 			continue
 		}
 		u := UserWithOnline{

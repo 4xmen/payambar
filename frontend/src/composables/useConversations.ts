@@ -25,13 +25,11 @@ const conversationMenu = reactive<{
   show: boolean;
   x: number;
   y: number;
-  triggerEl: HTMLElement | null;
   conversation: Conversation | null;
 }>({
   show: false,
   x: 0,
   y: 0,
-  triggerEl: null,
   conversation: null,
 });
 
@@ -389,24 +387,32 @@ function reconcileConversations(
     return true;
   }
 
-  function openConversationMenu(anchorOrEvent: MenuAnchor | MouseEvent, conv: Conversation) {
-    conversationMenu.show = true;
-    if ('clientX' in anchorOrEvent) {
-      const target = anchorOrEvent.currentTarget instanceof HTMLElement ? anchorOrEvent.currentTarget : null;
-      conversationMenu.x = anchorOrEvent.clientX || 0;
-      conversationMenu.y = anchorOrEvent.clientY || 0;
-      conversationMenu.triggerEl = target;
-    } else {
-      conversationMenu.x = anchorOrEvent.x;
-      conversationMenu.y = anchorOrEvent.y;
-      conversationMenu.triggerEl = anchorOrEvent.triggerEl ?? null;
+  function syncConversationAfterMessageDelete(
+    convUserId: number,
+    deletedMessageId: number,
+    messagesByUser: Record<number, Message[]>
+  ) {
+    const conv = findByUserId(conversations.value, convUserId);
+    if (!conv || !conv.last_message || Number(conv.last_message.id) !== Number(deletedMessageId)) {
+      return;
     }
+    const remaining = messagesByUser[convUserId] || [];
+    const nextLast = remaining[remaining.length - 1] || null;
+    conv.last_message = nextLast;
+    conv.last_message_at = nextLast?.created_at || '';
+    conv.last_message_preview = nextLast?.file_name || (nextLast?.file_url ? 'فایل' : nextLast?.content?.trim() || '');
+    sortList(messagesByUser);
+  }
+
+  function openConversationMenu(anchor: MenuAnchor, conv: Conversation) {
+    conversationMenu.show = true;
+    conversationMenu.x = anchor.x;
+    conversationMenu.y = anchor.y;
     conversationMenu.conversation = conv;
   }
 
   function closeConversationMenu() {
     conversationMenu.show = false;
-    conversationMenu.triggerEl = null;
     conversationMenu.conversation = null;
   }
 
@@ -492,5 +498,6 @@ function reconcileConversations(
     resetConvPullToRefresh,
     setConversationOnlineStatus,
     clearAllOnlineStatuses,
+    syncConversationAfterMessageDelete,
   };
 }

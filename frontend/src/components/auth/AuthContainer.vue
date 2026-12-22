@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue';
 import { useAuth } from '../../composables/useAuth';
+import { useLazyMount } from '../../composables/useDialog';
 import LoginForm from './LoginForm.vue';
 import RegisterForm from './RegisterForm.vue';
-import RulesModal from './RulesModal.vue';
+
+const RulesModal = defineAsyncComponent(() => import('./RulesModal.vue'));
 
 defineProps<{
   appVersion?: string;
@@ -13,6 +16,7 @@ const emit = defineEmits<{
 }>();
 
 const { authTab, showRulesModal } = useAuth();
+const hasOpenedRulesModal = useLazyMount(showRulesModal);
 
 function onAuthSuccess() {
   emit('authenticated');
@@ -69,6 +73,6 @@ function onAuthSuccess() {
       </div>
     </div>
 
-    <RulesModal :is-open="showRulesModal" @close="showRulesModal = false" />
+    <RulesModal v-if="hasOpenedRulesModal || showRulesModal" :is-open="showRulesModal" @close="showRulesModal = false" />
   </div>
 </template>

@@ -8,7 +8,6 @@ const props = defineProps<{
   x: number;
   y: number;
   conversation: Conversation | null;
-  triggerEl?: HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -21,7 +20,6 @@ const { menuRef, pos } = useContextMenu({
   show: toRef(props, 'show'),
   x: toRef(props, 'x'),
   y: toRef(props, 'y'),
-  triggerEl: toRef(props, 'triggerEl'),
   fallbackWidth: 260,
   fallbackHeight: 112,
   onClose: () => emit('close'),
