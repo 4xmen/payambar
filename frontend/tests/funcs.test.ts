@@ -128,6 +128,41 @@ describe('PayambarFuncs', () => {
     });
   });
 
+  describe('parseCallLogMessage', () => {
+    it('parses voice and video call logs with duration', () => {
+      expect(PayambarFuncs.parseCallLogMessage('تماس صوتی (05:23)')).toEqual({
+        kind: 'voice',
+        label: 'تماس صوتی',
+        duration: '05:23',
+      });
+      expect(PayambarFuncs.parseCallLogMessage('تماس تصویری (1:07)')).toEqual({
+        kind: 'video',
+        label: 'تماس تصویری',
+        duration: '01:07',
+      });
+    });
+
+    it('parses Persian-digit durations and calls without duration', () => {
+      expect(PayambarFuncs.parseCallLogMessage('تماس صوتی (۰۵:۲۳)')?.duration).toBe('05:23');
+      expect(PayambarFuncs.parseCallLogMessage('تماس تصویری')).toEqual({
+        kind: 'video',
+        label: 'تماس تصویری',
+        duration: null,
+      });
+    });
+
+    it('parses failed call logs and ignores regular messages', () => {
+      expect(PayambarFuncs.parseCallLogMessage('تماس ناموفق')).toEqual({
+        kind: 'missed',
+        label: 'تماس ناموفق',
+        duration: null,
+      });
+      expect(PayambarFuncs.parseCallLogMessage('سلام')).toBeNull();
+      expect(PayambarFuncs.parseCallLogMessage('تماس صوتی بعدا')).toBeNull();
+      expect(PayambarFuncs.parseCallLogMessage('')).toBeNull();
+    });
+  });
+
   describe('media detection helpers', () => {
     it('identifies audio messages by url, name, or content type', () => {
       expect(PayambarFuncs.isAudioMessage({ file_url: '/a.mp3' })).toBe(true);

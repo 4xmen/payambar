@@ -265,6 +265,66 @@ describe('Component Unit Tests', () => {
       expect(status.attributes('title')).toBe('ارسال شد');
     });
 
+    it('renders call history messages with an icon, label, and duration', () => {
+      const voiceMsg: Message = {
+        id: 10,
+        sender_id: 1,
+        receiver_id: 2,
+        content: 'تماس صوتی (05:23)',
+        status: 'read',
+        created_at: '2026-02-23T10:00:00Z',
+      };
+      const voiceWrapper = mount(MessageItem, {
+        props: {
+          message: voiceMsg,
+          index: 0,
+          allMessages: [voiceMsg],
+          myUserId: 1,
+        },
+      });
+
+      expect(voiceWrapper.find('.call-log').exists()).toBe(true);
+      expect(voiceWrapper.find('.call-log').classes()).toContain('call-log--voice');
+      expect(voiceWrapper.find('.call-log-icon svg').exists()).toBe(true);
+      expect(voiceWrapper.find('.call-log-label').text()).toBe('تماس صوتی');
+      expect(voiceWrapper.find('.call-log-duration').text()).toBe('۰۵:۲۳');
+      expect(voiceWrapper.text()).not.toContain('(05:23)');
+
+      const videoMsg: Message = {
+        ...voiceMsg,
+        id: 11,
+        content: 'تماس تصویری (01:07)',
+      };
+      const videoWrapper = mount(MessageItem, {
+        props: {
+          message: videoMsg,
+          index: 0,
+          allMessages: [videoMsg],
+          myUserId: 1,
+        },
+      });
+      expect(videoWrapper.find('.call-log').classes()).toContain('call-log--video');
+      expect(videoWrapper.find('.call-log-label').text()).toBe('تماس تصویری');
+      expect(videoWrapper.find('.call-log-duration').text()).toBe('۰۱:۰۷');
+
+      const missedMsg: Message = {
+        ...voiceMsg,
+        id: 12,
+        content: 'تماس ناموفق',
+      };
+      const missedWrapper = mount(MessageItem, {
+        props: {
+          message: missedMsg,
+          index: 0,
+          allMessages: [missedMsg],
+          myUserId: 1,
+        },
+      });
+      expect(missedWrapper.find('.call-log').classes()).toContain('is-missed');
+      expect(missedWrapper.find('.call-log-label').text()).toBe('تماس ناموفق');
+      expect(missedWrapper.find('.call-log-duration').exists()).toBe(false);
+    });
+
     it('does not show message status for older messages when newer sent message has same status', () => {
       const msg1: Message = {
         id: 1,

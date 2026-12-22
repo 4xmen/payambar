@@ -3,12 +3,15 @@ import { computed } from 'vue';
 import type { MenuAnchor, Message } from '../../types';
 import { useLongPress } from '../../composables/useLongPress';
 import MessageMedia from './MessageMedia.vue';
+import CallIcon from '../call/CallIcon.vue';
 import {
   isEmojiOnly,
   linkifyText,
   formatTime,
   getReplyPreviewText,
+  parseCallLogMessage,
   shouldShowMessageStatus,
+  toPersianDigits,
 } from '../../services/funcs';
 
 const props = withDefaults(
@@ -72,12 +75,21 @@ const showFooter = computed(() => !props.groupedWithNext || resolvedShowStatus.v
 
 const formattedTime = computed(() => formatTime(props.message.created_at));
 
+const callLog = computed(() => parseCallLogMessage(props.message.content));
+const formattedCallDuration = computed(() =>
+  callLog.value?.duration ? toPersianDigits(callLog.value.duration) : ''
+);
+
 const linkSegments = computed(() =>
-  props.message.file_url ? [] : linkifyText(props.message.content)
+  props.message.file_url || callLog.value ? [] : linkifyText(props.message.content)
 );
 
 const emojiOnly = computed(
-  () => !props.message.file_url && !props.message.reply_to_id && isEmojiOnly(props.message.content)
+  () =>
+    !props.message.file_url &&
+    !props.message.reply_to_id &&
+    !callLog.value &&
+    isEmojiOnly(props.message.content)
 );
 
 const statusTitle = computed(() => {
@@ -154,17 +166,34 @@ function onBubbleClickCapture(event: MouseEvent) {
         />
 
         <template v-else>
-          <template v-for="(seg, i) in linkSegments" :key="i"
-            ><a
-              v-if="seg.href"
-              :href="seg.href"
-              target="_blank"
-              rel="noopener noreferrer nofollow"
-              class="message-link"
-              @click.stop
-              >{{ seg.text }}</a
-            ><template v-else>{{ seg.text }}</template></template
+          <div
+            v-if="callLog"
+            class="call-log"
+            :class="[`call-log--${callLog.kind}`, { 'is-missed': callLog.kind === 'missed' }]"
           >
+            <span class="call-log-icon" aria-hidden="true">
+              <CallIcon :name="callLog.kind === 'video' ? 'video' : 'phone'" :size="18" />
+            </span>
+            <span class="call-log-info">
+              <span class="call-log-label">{{ callLog.label }}</span>
+              <span v-if="formattedCallDuration" class="call-log-duration" dir="ltr">
+                {{ formattedCallDuration }}
+              </span>
+            </span>
+          </div>
+          <template v-else>
+            <template v-for="(seg, i) in linkSegments" :key="i"
+              ><a
+                v-if="seg.href"
+                :href="seg.href"
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                class="message-link"
+                @click.stop
+                >{{ seg.text }}</a
+              ><template v-else>{{ seg.text }}</template></template
+            >
+          </template>
         </template>
       </div>
 

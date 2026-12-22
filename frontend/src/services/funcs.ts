@@ -136,6 +136,39 @@ export function formatRecordingDuration(seconds: number | string): string {
   return `${mins}:${secs}`;
 }
 
+export type CallLogKind = 'voice' | 'video' | 'missed';
+
+export interface CallLogInfo {
+  kind: CallLogKind;
+  label: string;
+  duration: string | null;
+}
+
+function normalizeAsciiDigits(value: string): string {
+  return value
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+/** Detects call history messages stored as plain text, such as "تماس صوتی (05:23)". */
+export function parseCallLogMessage(content: string | null | undefined): CallLogInfo | null {
+  const text = normalizeAsciiDigits((content || '').trim());
+  if (!text) return null;
+  if (text === 'تماس ناموفق') {
+    return { kind: 'missed', label: 'تماس ناموفق', duration: null };
+  }
+  const match = /^(تماس صوتی|تماس تصویری)(?:\s*\((\d{1,3}):(\d{2})\))?$/.exec(text);
+  if (!match) return null;
+  const isVideo = match[1] === 'تماس تصویری';
+  const duration =
+    match[2] != null && match[3] != null ? `${match[2].padStart(2, '0')}:${match[3]}` : null;
+  return {
+    kind: isVideo ? 'video' : 'voice',
+    label: match[1],
+    duration,
+  };
+}
+
 export function getMessageFileName(msg: Partial<Message> | null | undefined): string {
   const fromName = (msg?.file_name || '').toLowerCase();
   if (fromName) return fromName;
