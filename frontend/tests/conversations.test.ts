@@ -40,5 +40,31 @@ describe('PayambarConversations', () => {
       const needing = PayambarConversations.conversationsNeedingPreviewHydration(convs, messages);
       expect(needing).toHaveLength(0);
     });
+
+    it('flags newer encrypted last_message for hydration even when older local messages exist', () => {
+      const convs = [
+        {
+          id: 1,
+          user_id: 10,
+          username: 'u10',
+          last_message_preview: 'پیام رمزنگاری‌شده',
+          last_message: {
+            id: 25,
+            sender_id: 10,
+            receiver_id: 1,
+            content: '',
+            encrypted: true,
+            status: 'sent',
+            created_at: '2026-12-22T12:10:00Z',
+          },
+        },
+      ];
+      const messages = {
+        10: [{ id: 10, sender_id: 10, receiver_id: 1, content: 'Older message', status: 'read', created_at: '2026-12-22T11:00:00Z' }],
+      };
+
+      const needing = PayambarConversations.conversationsNeedingPreviewHydration(convs, messages);
+      expect(needing).toHaveLength(1);
+    });
   });
 });

@@ -3,7 +3,7 @@ import { WS_URL } from '../services/api';
 import { canConnect, createConnection, reconnectDelay, shouldReconnect } from '../services/ws';
 import { updateMessageStatus } from '../services/funcs';
 import { applyIncomingMessage, updateMessageReactions } from '../services/messages';
-import { findByUserId } from '../services/conversations';
+import { clearUnreadCount, findByUserId } from '../services/conversations';
 import { useAuth } from './useAuth';
 import { useConversations } from './useConversations';
 import { useMessages } from './useMessages';
@@ -17,6 +17,7 @@ export interface AppWebSocketOptions {
   isChatNearBottom?: () => boolean;
   onSaveCallLog?: (otherUserId: number, text: string) => void;
   onConnected?: () => void;
+  onReconnectRefreshChat?: (convUserId: number) => void;
 }
 
 const serverOffline = ref<boolean>(false);
@@ -238,7 +239,12 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         options?.onConnected?.();
         startHeartbeat(socket);
         if (shouldRefresh && auth.token.value) {
-          convs.loadConversationsList(auth.token.value, msgs.messages);
+          const decryptFn = (mList: any[]) =>
+            e2ee.decryptMessageList(auth.token.value || '', auth.userId.value || 0, mList);
+          void convs.loadConversationsList(auth.token.value, msgs.messages, decryptFn);
+          if (convs.currentConversationId.value) {
+            options?.onReconnectRefreshChat?.(Number(convs.currentConversationId.value));
+          }
           call.handleNetworkResume();
         }
       },
@@ -389,6 +395,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
           const nearBottom = options?.isChatNearBottom ? options.isChatNearBottom() : true;
           if ((typeof document === 'undefined' || !document.hidden) && nearBottom) {
             sendWsJson({ type: 'mark_read', message_id: data.message_id });
+            clearUnreadCount(convs.conversations.value, convUser);
           }
           if (nearBottom) {
             nextTick(() => {
@@ -397,12 +404,21 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
           }
         } else {
           sendWsJson({ type: 'mark_delivered', message_id: data.message_id });
-          convs.loadConversationsList(auth.token.value || '', msgs.messages);
+          const decryptFn = (mList: any[]) =>
+            e2ee.decryptMessageList(auth.token.value || '', auth.userId.value || 0, mList);
+          void convs.loadConversationsList(auth.token.value || '', msgs.messages, decryptFn);
         }
       } else {
-        nextTick(() => {
-          options?.onIncomingMessageScroll?.();
-        });
+        if (!findByUserId(convs.conversations.value, convUser) && auth.token.value) {
+          const decryptFn = (mList: any[]) =>
+            e2ee.decryptMessageList(auth.token.value || '', auth.userId.value || 0, mList);
+          void convs.loadConversationsList(auth.token.value, msgs.messages, decryptFn);
+        }
+        if (Number(convs.currentConversationId.value) === convUser) {
+          nextTick(() => {
+            options?.onIncomingMessageScroll?.();
+          });
+        }
       }
     } else if (data.type === 'status_update') {
       if (Array.isArray(data.message_ids)) {

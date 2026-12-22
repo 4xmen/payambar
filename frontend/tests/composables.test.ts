@@ -92,6 +92,92 @@ describe('Composables', () => {
       setConversationOnlineStatus(10, true);
       expect(conversations.value[0].is_online).toBe(true);
     });
+
+    it('reconciles newer server last_message into non-empty local messagesByUser and removes deleted tail', async () => {
+      const { conversations, loadConversationsList } = useConversations();
+      const { getConversationPreview } = await import('@/services/funcs');
+      conversations.value = [];
+
+      const messagesByUser: Record<number, any[]> = {
+        10: [
+          {
+            id: 5,
+            sender_id: 10,
+            receiver_id: 1,
+            content: 'old text',
+            status: 'read',
+            created_at: '2026-12-22T10:00:00Z',
+          },
+        ],
+      };
+
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              conversations: [
+                {
+                  id: 1,
+                  user_id: 10,
+                  username: 'pcuser',
+                  unread_count: 1,
+                  last_message_at: '2026-12-22T10:05:00Z',
+                  last_message_preview: 'pic.jpg',
+                  last_message: {
+                    id: 9,
+                    sender_id: 10,
+                    receiver_id: 1,
+                    content: '📎 pic.jpg',
+                    file_name: 'pic.jpg',
+                    file_url: '/api/files/pic.jpg',
+                    status: 'sent',
+                    created_at: '2026-12-22T10:05:00Z',
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          )
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              conversations: [
+                {
+                  id: 1,
+                  user_id: 10,
+                  username: 'pcuser',
+                  unread_count: 0,
+                  last_message_at: '2026-12-22T10:00:00Z',
+                  last_message_preview: 'old text',
+                  last_message: {
+                    id: 5,
+                    sender_id: 10,
+                    receiver_id: 1,
+                    content: 'old text',
+                    status: 'read',
+                    created_at: '2026-12-22T10:00:00Z',
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          )
+        );
+
+      try {
+        await loadConversationsList('tok', messagesByUser);
+        expect(messagesByUser[10].map((m) => m.id)).toEqual([5, 9]);
+        expect(getConversationPreview(conversations.value[0], messagesByUser)).toBe('pic.jpg');
+
+        await loadConversationsList('tok', messagesByUser);
+        expect(messagesByUser[10].map((m) => m.id)).toEqual([5]);
+        expect(getConversationPreview(conversations.value[0], messagesByUser)).toBe('old text');
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
   });
 
   describe('useMessages', () => {

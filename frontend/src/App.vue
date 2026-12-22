@@ -44,6 +44,11 @@ const ws = useAppWebSocket({
   isChatNearBottom: () => msgs.isNearBottom(chatPanelRef.value?.getContainerEl?.() || null),
   onSaveCallLog: saveCallLog,
   onConnected: () => markOnline(false),
+  onReconnectRefreshChat: (convUserId) => {
+    if (Number(currentConversationId.value) === Number(convUserId)) {
+      void onRefreshConversation({ keepScroll: true });
+    }
+  },
 });
 
 async function resumeSession(opts?: { forceReconnect?: boolean; verify?: boolean }) {
@@ -55,7 +60,10 @@ async function resumeSession(opts?: { forceReconnect?: boolean; verify?: boolean
   } else {
     ws.connectWebSocket();
   }
-  const ok = await convs.loadConversationsList(auth.token.value, msgs.messages);
+  const decryptFn = userId.value
+    ? (mList: Message[]) => e2ee.decryptMessageList(auth.token.value!, userId.value!, mList)
+    : undefined;
+  const ok = await convs.loadConversationsList(auth.token.value, msgs.messages, decryptFn);
   if (ok) {
     markOnline(false);
   }
@@ -563,6 +571,15 @@ async function onDeleteMessage(msg: Message) {
   if (!ok) return;
   try {
     await msgs.deleteMessageById(token.value, currentConversationId.value, msg.id);
+    const conv = findByUserId(conversations.value, currentConversationId.value);
+    if (conv && conv.last_message && Number(conv.last_message.id) === Number(msg.id)) {
+      const remaining = messages[currentConversationId.value] || [];
+      const nextLast = remaining[remaining.length - 1] || null;
+      conv.last_message = nextLast;
+      conv.last_message_at = nextLast?.created_at || '';
+      conv.last_message_preview = nextLast?.file_name || nextLast?.content?.trim() || '';
+      convs.sortList(messages);
+    }
     toast.showToast('پیام حذف شد', 'success');
   } catch {
     toast.showToast('خطا در حذف پیام', 'error');

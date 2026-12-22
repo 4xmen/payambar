@@ -12,7 +12,7 @@ import {
   updateLastMessageAt as updateLastMessageAtHelper,
 } from '../services/conversations';
 import { fetchMessages } from '../services/messages';
-import { filterConversations, sortConversationsInPlace } from '../services/funcs';
+import { filterConversations, parseTimestamp, sortConversationsInPlace } from '../services/funcs';
 
 const conversations = ref<Conversation[]>([]);
 const currentConversationId = ref<number | null>(null);
@@ -68,6 +68,70 @@ export function useConversations() {
     }
   }
 
+function syncMessagesWithConversationLastMessage(
+  messagesByUser: Record<number, Message[]> | undefined,
+  uid: number,
+  incomingLast: Message | null | undefined
+): void {
+  if (!messagesByUser) return;
+  const list = messagesByUser[uid];
+
+  if (!incomingLast) {
+    if (list && list.length > 0) {
+      messagesByUser[uid] = list.filter((m) => m.id == null);
+    }
+    return;
+  }
+
+  if (!list || list.length === 0) {
+    messagesByUser[uid] = [incomingLast];
+    return;
+  }
+
+  const incomingId = incomingLast.id != null ? Number(incomingLast.id) : null;
+  if (incomingId == null) return;
+
+  const existingIdx = list.findIndex((m) => Number(m.id) === incomingId);
+  if (existingIdx >= 0) {
+    const cur = list[existingIdx];
+    list[existingIdx] = {
+      ...cur,
+      ...incomingLast,
+      content: cur.content || incomingLast.content,
+    };
+    if (existingIdx < list.length - 1) {
+      messagesByUser[uid] = list.filter((m, i) => i <= existingIdx || m.id == null || Number(m.id) <= incomingId);
+    }
+    return;
+  }
+
+  let latestServerMsg: Message | undefined;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.id != null) {
+      latestServerMsg = list[i];
+      break;
+    }
+  }
+
+  if (!latestServerMsg) {
+    list.unshift(incomingLast);
+    return;
+  }
+
+  const latestServerId = Number(latestServerMsg.id);
+  const incomingTs = parseTimestamp(incomingLast.created_at);
+  const latestTs = parseTimestamp(latestServerMsg.created_at);
+
+  if (incomingId > latestServerId || (incomingTs > 0 && latestTs > 0 && incomingTs > latestTs)) {
+    list.push(incomingLast);
+  } else if (incomingId < latestServerId) {
+    messagesByUser[uid] = list.filter((m) => m.id == null || Number(m.id) <= incomingId);
+    if (!messagesByUser[uid].some((m) => Number(m.id) === incomingId)) {
+      messagesByUser[uid].push(incomingLast);
+    }
+  }
+}
+
 function reconcileConversations(
   current: Conversation[],
   incoming: Conversation[],
@@ -78,7 +142,6 @@ function reconcileConversations(
     incomingMap.set(Number(item.user_id), item);
   }
 
-  // 1. Remove deleted conversations
   for (let i = current.length - 1; i >= 0; i--) {
     const uid = Number(current[i].user_id);
     if (!incomingMap.has(uid)) {
@@ -86,7 +149,6 @@ function reconcileConversations(
     }
   }
 
-  // 2. Update existing in-place or add new
   for (const item of incoming) {
     const uid = Number(item.user_id);
     const existing = current.find((c) => Number(c.user_id) === uid);
@@ -99,14 +161,25 @@ function reconcileConversations(
       if (existing.unread_count !== item.unread_count) existing.unread_count = item.unread_count;
       if (existing.last_message_at !== item.last_message_at) existing.last_message_at = item.last_message_at;
       if (existing.last_message_preview !== item.last_message_preview) existing.last_message_preview = item.last_message_preview;
-      if (item.last_message) existing.last_message = item.last_message;
+      if (item.last_message) {
+        const prev = existing.last_message;
+        const keepDecryptedContent =
+          prev &&
+          prev.id != null &&
+          Number(prev.id) === Number(item.last_message.id) &&
+          prev.content &&
+          !item.last_message.content;
+        existing.last_message = keepDecryptedContent
+          ? { ...item.last_message, content: prev.content }
+          : item.last_message;
+      } else {
+        existing.last_message = null;
+      }
     } else {
       current.push(item);
     }
 
-    if (item.last_message && messagesByUser && (!messagesByUser[uid] || messagesByUser[uid].length === 0)) {
-      messagesByUser[uid] = [item.last_message];
-    }
+    syncMessagesWithConversationLastMessage(messagesByUser, uid, item.last_message);
   }
 
   sortConversationsInPlace(current, messagesByUser);
@@ -114,7 +187,8 @@ function reconcileConversations(
 
   async function loadConversationsList(
     token: string,
-    messagesByUser?: Record<number, Message[]>
+    messagesByUser?: Record<number, Message[]>,
+    decryptFn?: (messages: Message[]) => Promise<Message[]>
   ): Promise<boolean> {
     if (!token) return false;
     if (conversations.value.length === 0) {
@@ -131,6 +205,9 @@ function reconcileConversations(
       const data = await res.json();
       const incoming: Conversation[] = data.conversations || [];
       reconcileConversations(conversations.value, incoming, messagesByUser);
+      if (decryptFn && messagesByUser) {
+        await hydrateEncryptedConversationPreviews(token, messagesByUser, decryptFn);
+      }
       return true;
     } catch (err) {
       console.error('Failed to load conversations:', err);
@@ -147,7 +224,6 @@ function reconcileConversations(
   ): Promise<void> {
     if (!token) return;
 
-    // 1. Batch decrypt any attached last_message items in memory (0 network requests)
     const messagesToDecrypt: Message[] = [];
     const uidMap: Record<number, number> = {};
 
@@ -156,15 +232,25 @@ function reconcileConversations(
       if (!uid) continue;
 
       const localList = messagesByUser[uid];
-      const targetMsg = (localList && localList.length > 0) ? localList[localList.length - 1] : conv.last_message;
+      const serverLast = conv.last_message;
+      const localLast = localList && localList.length > 0 ? localList[localList.length - 1] : undefined;
+      const targetMsg =
+        serverLast && (!localLast || Number(serverLast.id || 0) >= Number(localLast.id || 0))
+          ? serverLast
+          : localLast;
 
       if (targetMsg) {
         if (!localList || localList.length === 0) {
           messagesByUser[uid] = [targetMsg];
         }
         if (targetMsg.encrypted && !targetMsg.content && targetMsg.id != null) {
-          messagesToDecrypt.push(targetMsg);
-          uidMap[targetMsg.id] = uid;
+          const alreadyDecrypted = localList?.find(
+            (m) => Number(m.id) === Number(targetMsg.id) && Boolean(m.content)
+          );
+          if (!alreadyDecrypted) {
+            messagesToDecrypt.push(targetMsg);
+            uidMap[targetMsg.id] = uid;
+          }
         }
       }
     }
@@ -176,6 +262,13 @@ function reconcileConversations(
           if (dec.id != null) {
             const uid = uidMap[dec.id];
             if (uid) {
+              const conv = findByUserId(conversations.value, uid);
+              if (conv?.last_message && Number(conv.last_message.id) === Number(dec.id)) {
+                conv.last_message = { ...conv.last_message, ...dec };
+                if (dec.content) {
+                  conv.last_message_preview = dec.content;
+                }
+              }
               const list = messagesByUser[uid] || [];
               const idx = list.findIndex((m) => Number(m.id) === Number(dec.id));
               if (idx >= 0) {
@@ -192,11 +285,10 @@ function reconcileConversations(
       }
     }
 
-    // 2. Fallback only if there's any conversation still missing local preview (backwards compatibility)
     const needing = conversationsNeedingPreviewHydration(conversations.value, messagesByUser);
     for (const conv of needing) {
       const uid = conv.user_id;
-      if (!uid || (messagesByUser[uid] && messagesByUser[uid].length > 0)) continue;
+      if (!uid) continue;
       fetchMessages(API_URL, token, { userId: uid, limit: 1 })
         .then(async (res) => {
           if (!res.ok) return;
@@ -204,8 +296,12 @@ function reconcileConversations(
           const raw = data.messages || [];
           if (!raw.length) return;
           const decrypted = await decryptFn(raw);
-          if (decrypted.length && (!messagesByUser[uid] || messagesByUser[uid].length === 0)) {
-            messagesByUser[uid] = decrypted;
+          if (decrypted.length) {
+            syncMessagesWithConversationLastMessage(messagesByUser, uid, decrypted[decrypted.length - 1]);
+            if (decrypted[0]?.content) {
+              conv.last_message = { ...conv.last_message, ...decrypted[0] };
+              conv.last_message_preview = decrypted[0].content;
+            }
           }
         })
         .catch((err) => {

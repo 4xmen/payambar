@@ -183,6 +183,32 @@ describe('PayambarFuncs', () => {
       const conv = { id: 1, user_id: 2, username: 'u2', last_message_preview: 'backend preview' };
       expect(PayambarFuncs.getConversationPreview(conv, {})).toBe('backend preview');
     });
+
+    it('prefers newer server last_message over stale local messages', () => {
+      const conv = {
+        id: 1,
+        user_id: 2,
+        username: 'u2',
+        last_message_at: '2026-12-22T12:05:00Z',
+        last_message_preview: 'photo.jpg',
+        last_message: {
+          id: 20,
+          sender_id: 2,
+          receiver_id: 1,
+          content: '📎 photo.jpg',
+          file_name: 'photo.jpg',
+          file_url: '/api/files/photo.jpg',
+          status: 'sent',
+          created_at: '2026-12-22T12:05:00Z',
+        },
+      };
+      const staleMessages = {
+        2: [
+          { id: 10, sender_id: 2, receiver_id: 1, content: 'old message', status: 'read', created_at: '2026-12-22T11:00:00Z' },
+        ],
+      };
+      expect(PayambarFuncs.getConversationPreview(conv, staleMessages)).toBe('photo.jpg');
+    });
   });
 
   describe('shouldShowMessageStatus', () => {

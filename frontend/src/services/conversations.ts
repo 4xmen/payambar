@@ -94,6 +94,14 @@ export function needsEncryptedPreviewHydration(
   messagesByUser?: Record<number, Message[]>
 ): boolean {
   const preview = (conv?.last_message_preview || '').trim();
+  const serverLast = conv?.last_message;
+  if (serverLast?.encrypted && serverLast.id != null) {
+    if (serverLast.content?.trim()) return false;
+    const localList = (messagesByUser && messagesByUser[conv!.user_id]) || [];
+    const match = localList.find((m) => Number(m.id) === Number(serverLast.id));
+    if (match?.content?.trim()) return false;
+    return true;
+  }
   if (preview !== ENCRYPTED_PREVIEW_PLACEHOLDER) return false;
   const localPreview = getConversationPreview(
     conv ? { ...conv, last_message_preview: '' } : null,

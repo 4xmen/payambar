@@ -208,16 +208,52 @@ export function getReplyPreviewText(msg: Partial<Message> | null | undefined): s
   return text.length > 120 ? `${text.slice(0, 120)}…` : text;
 }
 
+function formatMessagePreviewText(msg: Partial<Message> | null | undefined): string {
+  if (!msg) return '';
+  if (msg.file_name) return msg.file_name;
+  if (msg.file_url) return 'فایل';
+  if (msg.content) return msg.content.trim();
+  return '';
+}
+
 export function getConversationPreview(
   conv: Conversation | null | undefined,
   messagesByUser?: Record<number, Message[]>
 ): string {
   if (!conv) return '';
   const localMessages = (messagesByUser && messagesByUser[conv.user_id]) || [];
-  const latest = localMessages[localMessages.length - 1];
-  if (latest?.file_name) return latest.file_name;
-  if (latest?.file_url) return 'فایل';
-  if (latest?.content) return latest.content.trim();
+  const latestLocal = localMessages[localMessages.length - 1];
+  const serverLast = conv.last_message;
+
+  if (latestLocal && serverLast) {
+    const localId = latestLocal.id != null ? Number(latestLocal.id) : null;
+    const serverId = serverLast.id != null ? Number(serverLast.id) : null;
+    if (localId != null && serverId != null && serverId > localId) {
+      return (
+        formatMessagePreviewText(serverLast) ||
+        (typeof conv.last_message_preview === 'string' ? conv.last_message_preview.trim() : '')
+      );
+    }
+  }
+
+  if (latestLocal && latestLocal.id != null) {
+    const serverTs = parseTimestamp(conv.last_message_at);
+    const localTs = parseTimestamp(latestLocal.created_at);
+    if (serverTs > 0 && localTs > 0 && serverTs > localTs) {
+      return (
+        formatMessagePreviewText(serverLast) ||
+        (typeof conv.last_message_preview === 'string' ? conv.last_message_preview.trim() : '') ||
+        formatMessagePreviewText(latestLocal)
+      );
+    }
+  }
+
+  const localText = formatMessagePreviewText(latestLocal);
+  if (localText) return localText;
+
+  const serverText = formatMessagePreviewText(serverLast);
+  if (serverText) return serverText;
+
   if (typeof conv.last_message_preview === 'string' && conv.last_message_preview.trim()) {
     return conv.last_message_preview.trim();
   }
