@@ -1872,13 +1872,6 @@ dialog.modal[open] .confirm-modal-card {
     flex-direction: column;
     width: 100%;
     margin-bottom: 0.75rem;
-    content-visibility: auto;
-    contain-intrinsic-size: 0 72px;
-}
-
-.message:last-child,
-.message:has(.is-uploading) {
-    content-visibility: visible;
 }
 
 .message.sent {
@@ -2199,10 +2192,12 @@ dialog.modal[open] .confirm-modal-card {
 
 .message-video {
     width: 100%;
+    aspect-ratio: 16 / 9;
     max-height: 280px;
     border-radius: var(--radius-sm);
     background: #000000;
     display: block;
+    object-fit: contain;
 }
 
 .voice-message {

@@ -285,16 +285,27 @@ watch(
   { flush: 'post' }
 );
 
+function lastMessageSignature(list: Message[]): string {
+  const last = list[list.length - 1];
+  if (!last) return '';
+  return `${last.client_message_id || last.id || ''}:${last.created_at || ''}`;
+}
+
 watch(
-  () => props.messages.length,
-  (newLen, oldLen) => {
+  () => [props.messages.length, lastMessageSignature(props.messages)] as const,
+  ([newLen, newLastSig], [oldLen, oldLastSig]) => {
+    const prependedOnly =
+      newLen > oldLen && newLastSig === oldLastSig && oldLen > 0;
+    if (prependedOnly) {
+      return;
+    }
     if (
       showScrollBottom.value &&
       !props.loadingOlderMessages &&
       !props.loadingMessages &&
       newLen > oldLen
     ) {
-      unreadBelowCount.value += (newLen - oldLen);
+      unreadBelowCount.value += newLen - oldLen;
     }
   }
 );

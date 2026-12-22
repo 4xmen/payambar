@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Message } from '../../types';
 import VoicePlayer from './VoicePlayer.vue';
 import {
@@ -21,13 +21,55 @@ const emit = defineEmits<{
 
 const imageLoaded = shallowRef(false);
 const imageFailed = shallowRef(false);
+const videoSrc = ref<string | null>(null);
+const videoRef = ref<HTMLVideoElement | null>(null);
+let videoObserver: IntersectionObserver | null = null;
+
+function loadVideoSource() {
+  if (isVideoMessage(props.message) && props.message.file_url) {
+    videoSrc.value = props.message.file_url;
+  }
+}
 
 watch(
   () => props.message.file_url,
   () => {
     imageFailed.value = false;
+    if (!props.message.file_url || !isVideoMessage(props.message)) {
+      videoSrc.value = null;
+      videoObserver?.disconnect();
+      videoObserver = null;
+      return;
+    }
+    if (videoSrc.value) {
+      videoSrc.value = props.message.file_url;
+    }
   }
 );
+
+onMounted(() => {
+  if (!isVideoMessage(props.message) || !props.message.file_url) return;
+  if (typeof IntersectionObserver === 'undefined' || !videoRef.value) {
+    loadVideoSource();
+    return;
+  }
+  videoObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        loadVideoSource();
+        videoObserver?.disconnect();
+        videoObserver = null;
+      }
+    },
+    { rootMargin: '160px' }
+  );
+  videoObserver.observe(videoRef.value);
+});
+
+onBeforeUnmount(() => {
+  videoObserver?.disconnect();
+  videoObserver = null;
+});
 
 const isUploading = computed(
   () => props.message.id == null && props.message.status === 'sending'
@@ -79,7 +121,14 @@ const formattedSize = computed(() => formatFileSize(props.message.file_size));
 
   <template v-else-if="isVideoMessage(message)">
     <div class="media-message video-message" :class="{ 'is-uploading': isUploading }">
-      <video :src="message.file_url" class="message-video" controls preload="metadata"></video>
+      <video
+        ref="videoRef"
+        :src="videoSrc || undefined"
+        :preload="videoSrc ? 'metadata' : 'none'"
+        class="message-video"
+        controls
+        playsinline
+      ></video>
       <div v-if="isUploading" class="media-upload-overlay">
         <div class="media-upload-bar">
           <div class="media-upload-fill" :style="{ width: uploadProgress + '%' }"></div>

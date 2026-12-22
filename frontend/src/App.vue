@@ -467,30 +467,49 @@ watch(recordingElapsedSec, (sec) => {
 });
 
 async function onLoadOlder() {
+  const convUserId = currentConversationId.value;
   if (
-    !currentConversationId.value ||
+    !convUserId ||
     !token.value ||
     loadingOlderMessages.value
   ) {
     return;
   }
-  const container = chatPanelRef.value?.getContainerEl?.();
+  const container = chatPanelRef.value?.getContainerEl?.() ?? null;
   const oldScrollHeight = container ? container.scrollHeight : 0;
   const oldScrollTop = container ? container.scrollTop : 0;
+  let anchorEl: HTMLElement | null = null;
+  let anchorTop = 0;
+  if (container) {
+    const containerTop = container.getBoundingClientRect().top;
+    const candidates = container.querySelectorAll<HTMLElement>('.message');
+    for (let i = 0; i < candidates.length; i++) {
+      const rect = candidates[i].getBoundingClientRect();
+      if (rect.bottom > containerTop) {
+        anchorEl = candidates[i];
+        anchorTop = rect.top - containerTop;
+        break;
+      }
+    }
+  }
 
   const older = await msgs.loadOlderMessages(
     token.value,
-    currentConversationId.value,
+    convUserId,
     decryptForCurrentUser
   );
 
-  if (older && older.length > 0) {
-    nextTick(() => {
-      if (container) {
-        const newScrollHeight = container.scrollHeight;
-        container.scrollTop = newScrollHeight - oldScrollHeight + oldScrollTop;
-      }
-    });
+  if (older && older.length > 0 && Number(currentConversationId.value) === Number(convUserId)) {
+    await nextTick();
+    if (!container) return;
+    if (anchorEl && anchorEl.isConnected) {
+      const newTop =
+        anchorEl.getBoundingClientRect().top - container.getBoundingClientRect().top;
+      container.scrollTop += newTop - anchorTop;
+    } else {
+      const newScrollHeight = container.scrollHeight;
+      container.scrollTop = newScrollHeight - oldScrollHeight + oldScrollTop;
+    }
   }
 }
 

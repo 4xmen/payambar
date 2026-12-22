@@ -1402,5 +1402,72 @@ describe('Component Unit Tests', () => {
         (globalThis as any).ResizeObserver = origResizeObserver;
       }
     });
+
+    it('does not count prepended older messages as unread below the viewport', async () => {
+      const baseMessages: Message[] = [
+        { id: 10, sender_id: 2, receiver_id: 1, content: 'old 1', status: 'read', created_at: '2026-02-23T10:00:00Z' },
+        { id: 11, sender_id: 1, receiver_id: 2, content: 'old 2', status: 'read', created_at: '2026-02-23T10:01:00Z' },
+        { id: 12, sender_id: 2, receiver_id: 1, content: 'old 3', status: 'read', created_at: '2026-02-23T10:02:00Z' },
+      ];
+      const wrapper = mount(ChatPanel, {
+        props: {
+          chatListOpen: false,
+          conversation: { id: 1, user_id: 2, username: 'peer' },
+          currentConversationId: 2,
+          loadingMessages: false,
+          loadingOlderMessages: false,
+          hasMore: true,
+          messages: baseMessages,
+          myUserId: 1,
+          messageContextMenu: { show: false, x: 0, y: 0, message: null },
+          pullToRefresh: { startY: 0, currentY: 0, pulling: false, refreshing: false, threshold: 70, ready: false },
+          recordingVoice: false,
+          recordingElapsedSec: 0,
+          uploadingFile: false,
+          sendingVoice: false,
+        },
+      });
+
+      const container = wrapper.find('.messages-container').element as HTMLElement;
+      const scrollHeight = 1000;
+      const clientHeight = 600;
+      let scrollTop = 400;
+      Object.defineProperty(container, 'scrollHeight', { get: () => scrollHeight, configurable: true });
+      Object.defineProperty(container, 'clientHeight', { get: () => clientHeight, configurable: true });
+      Object.defineProperty(container, 'scrollTop', {
+        get: () => scrollTop,
+        set: (v: number) => { scrollTop = v; },
+        configurable: true,
+      });
+
+      (wrapper.vm as any).scrollToBottom();
+      scrollTop = 0;
+      await wrapper.find('.messages-container').trigger('scroll');
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('.btn-scroll-bottom').exists()).toBe(true);
+      expect(wrapper.find('.scroll-unread-badge').exists()).toBe(false);
+
+      const older: Message[] = [
+        { id: 8, sender_id: 1, receiver_id: 2, content: 'older 1', status: 'read', created_at: '2026-02-23T09:50:00Z' },
+        { id: 9, sender_id: 2, receiver_id: 1, content: 'older 2', status: 'read', created_at: '2026-02-23T09:51:00Z' },
+      ];
+      await wrapper.setProps({ messages: [...older, ...baseMessages] });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('.scroll-unread-badge').exists()).toBe(false);
+
+      const appended: Message = {
+        id: 13,
+        sender_id: 2,
+        receiver_id: 1,
+        content: 'new live message',
+        status: 'sent',
+        created_at: '2026-02-23T10:03:00Z',
+      };
+      await wrapper.setProps({ messages: [...older, ...baseMessages, appended] });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('.scroll-unread-badge').text()).toBe('1');
+
+      wrapper.unmount();
+    });
   });
 });
