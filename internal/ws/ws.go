@@ -502,6 +502,7 @@ func (c *Client) readPump() {
 			}
 			break
 		}
+		c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 
 		var event InboundEvent
 		if err := json.Unmarshal(data, &event); err != nil {
@@ -509,6 +510,11 @@ func (c *Client) readPump() {
 		}
 
 		switch event.Type {
+		case "ping":
+			select {
+			case c.send <- &MessageEvent{Type: "pong"}:
+			default:
+			}
 		case "message":
 			c.handleMessageEvent(&event)
 		case "mark_delivered":

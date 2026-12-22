@@ -37,35 +37,53 @@ const { confirm: confirmModal } = useConfirm();
 
 const chatPanelRef = ref<InstanceType<typeof ChatPanel> | null>(null);
 
-// WebSocket Composable
 const ws = useAppWebSocket({
   onIncomingMessageScroll: () => {
     chatPanelRef.value?.scrollToBottom();
   },
   isChatNearBottom: () => msgs.isNearBottom(chatPanelRef.value?.getContainerEl?.() || null),
   onSaveCallLog: saveCallLog,
+  onConnected: () => markOnline(false),
 });
 
-// Network Status Composable
-function resumeSession() {
+async function resumeSession(opts?: { forceReconnect?: boolean; verify?: boolean }) {
   if (!auth.isAuthed.value || !auth.token.value) return;
-  convs.loadConversationsList(auth.token.value, msgs.messages);
-  ws.connectWebSocket();
-  if (ws.wsConnected.value) {
-    call.handleNetworkResume();
+  if (opts?.forceReconnect) {
+    ws.connectWebSocket({ force: true });
+  } else if (opts?.verify) {
+    ws.verifyConnection();
+  } else {
+    ws.connectWebSocket();
+  }
+  const ok = await convs.loadConversationsList(auth.token.value, msgs.messages);
+  if (ok) {
+    markOnline(false);
   }
 }
 
-const { isOffline } = useNetworkStatus({
+const { isOffline, markOnline, checkConnectivity } = useNetworkStatus({
+  probeUrl: '/health',
   onOffline: () => {
     ws.closeWebSocket(false);
   },
   onOnline: () => {
     ws.serverOffline.value = false;
-    resumeSession();
+    void resumeSession({ forceReconnect: true });
   },
-  onVisible: resumeSession,
+  onNetworkChange: () => {
+    ws.serverOffline.value = false;
+    void resumeSession({ forceReconnect: true });
+  },
+  onVisible: () => {
+    void resumeSession({ verify: true });
+  },
 });
+
+function retryConnection() {
+  ws.serverOffline.value = false;
+  void checkConnectivity();
+  void resumeSession({ forceReconnect: true });
+}
 
 // Destructure reactive state for clean template consumption (avoids .value in template)
 const { isAuthed, token, userId, username, profileDisplayName, myAvatarUrl, showRulesModal } = auth;
@@ -1080,7 +1098,10 @@ onBeforeUnmount(() => {
     <!-- Authenticated Messenger Flow -->
     <div class="messenger-wrapper" v-else>
       <div v-if="isOffline || ws.serverOffline.value" class="offline-banner" role="status">
-        {{ isOffline ? 'اتصال اینترنت برقرار نیست' : 'ارتباط با سرور قطع است؛ در حال تلاش مجدد...' }}
+        <span>{{ isOffline ? 'اتصال اینترنت برقرار نیست' : 'ارتباط با سرور قطع است؛ در حال تلاش مجدد...' }}</span>
+        <button type="button" class="offline-banner-btn" @click="retryConnection">
+          تلاش مجدد
+        </button>
       </div>
       <div v-else-if="updateReady" class="update-banner" role="status">
         <span>نسخه جدید برنامه آماده است</span>

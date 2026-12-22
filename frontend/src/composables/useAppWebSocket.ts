@@ -16,6 +16,7 @@ export interface AppWebSocketOptions {
   onIncomingMessageScroll?: () => void;
   isChatNearBottom?: () => boolean;
   onSaveCallLog?: (otherUserId: number, text: string) => void;
+  onConnected?: () => void;
 }
 
 const serverOffline = ref<boolean>(false);
@@ -24,11 +25,18 @@ const wsReconnectAttempts = ref<number>(0);
 const wsMaxReconnectAttempts = 50;
 const wsReconnectBaseDelay = 1000;
 const wsReconnectMaxDelay = 30000;
+const WS_CONNECT_TIMEOUT_MS = 10000;
+const WS_HEARTBEAT_INTERVAL_MS = 25000;
+const WS_PONG_TIMEOUT_MS = 6000;
 const typingUsers = reactive<Record<number, boolean>>({});
 const typingTimers: Record<number, any> = {};
 
 let wsReconnectTimer: any = null;
+let wsConnectTimeoutTimer: any = null;
+let wsHeartbeatTimer: any = null;
+let wsPongTimeoutTimer: any = null;
 let wsIntentionalClose = false;
+let wsHadDisconnect = false;
 let wsInstance: WebSocket | null = null;
 
 export function useAppWebSocket(options?: AppWebSocketOptions) {
@@ -39,9 +47,34 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
   const e2ee = useE2EE();
   const toast = useToast();
 
+  function clearHeartbeatTimers() {
+    if (wsConnectTimeoutTimer) {
+      clearTimeout(wsConnectTimeoutTimer);
+      wsConnectTimeoutTimer = null;
+    }
+    if (wsHeartbeatTimer) {
+      clearInterval(wsHeartbeatTimer);
+      wsHeartbeatTimer = null;
+    }
+    if (wsPongTimeoutTimer) {
+      clearTimeout(wsPongTimeoutTimer);
+      wsPongTimeoutTimer = null;
+    }
+  }
+
+  function clearPongTimeout() {
+    if (wsPongTimeoutTimer) {
+      clearTimeout(wsPongTimeoutTimer);
+      wsPongTimeoutTimer = null;
+    }
+  }
+
   function sendWsJson(payload: Record<string, unknown>) {
     if (wsInstance && wsInstance.readyState === WebSocket.OPEN) {
-      wsInstance.send(JSON.stringify(payload));
+      try {
+        wsInstance.send(JSON.stringify(payload));
+      } catch {
+      }
     }
   }
 
@@ -52,9 +85,60 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     getAuthToken: () => auth.token.value,
   });
 
+  function forceDropSocket(socket: WebSocket | null) {
+    if (!socket) return;
+    if (wsInstance === socket) {
+      wsInstance = null;
+    }
+    wsConnected.value = false;
+    clearHeartbeatTimers();
+    try {
+      socket.close();
+    } catch {
+    }
+  }
+
+  function verifyConnection(timeoutMs = 2500) {
+    if (!auth.isAuthed.value || !auth.token.value) return;
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      connectWebSocket({ force: true });
+      return;
+    }
+    const targetSocket = wsInstance;
+    clearPongTimeout();
+    try {
+      targetSocket.send(JSON.stringify({ type: 'ping' }));
+    } catch {
+      wsHadDisconnect = true;
+      forceDropSocket(targetSocket);
+      connectWebSocket({ force: true });
+      return;
+    }
+    wsPongTimeoutTimer = setTimeout(() => {
+      wsPongTimeoutTimer = null;
+      if (wsInstance === targetSocket) {
+        wsHadDisconnect = true;
+        forceDropSocket(targetSocket);
+        connectWebSocket({ force: true });
+      }
+    }, timeoutMs);
+  }
+
+  function startHeartbeat(socket: WebSocket) {
+    clearHeartbeatTimers();
+    wsHeartbeatTimer = setInterval(() => {
+      if (wsInstance !== socket || socket.readyState !== WebSocket.OPEN) {
+        clearHeartbeatTimers();
+        return;
+      }
+      verifyConnection(WS_PONG_TIMEOUT_MS);
+    }, WS_HEARTBEAT_INTERVAL_MS);
+  }
+
   function closeWebSocket(intentional = true) {
     wsIntentionalClose = intentional;
     wsConnected.value = false;
+    clearHeartbeatTimers();
     convs.clearAllOnlineStatuses();
     if (wsReconnectTimer) {
       clearTimeout(wsReconnectTimer);
@@ -66,7 +150,10 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       } catch {}
       wsInstance = null;
     }
-    if (intentional) {
+    if (!intentional) {
+      wsHadDisconnect = true;
+    } else {
+      wsHadDisconnect = false;
       wsReconnectAttempts.value = 0;
       serverOffline.value = false;
       Object.keys(typingTimers).forEach((k) => {
@@ -79,7 +166,48 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     }
   }
 
-  function connectWebSocket() {
+  function scheduleReconnect() {
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+    if (
+      !shouldReconnect({
+        isAuthed: auth.isAuthed.value,
+        intentionalClose: wsIntentionalClose || !auth.isAuthed.value,
+        attempts: wsReconnectAttempts.value,
+        maxAttempts: wsMaxReconnectAttempts,
+      })
+    ) {
+      if (wsIntentionalClose || !auth.isAuthed.value) {
+        wsIntentionalClose = false;
+      }
+      if (!wsIntentionalClose && auth.isAuthed.value) {
+        serverOffline.value = true;
+      }
+      return;
+    }
+    serverOffline.value = true;
+    wsReconnectAttempts.value++;
+    const delay = reconnectDelay(
+      wsReconnectAttempts.value,
+      wsReconnectBaseDelay,
+      wsReconnectMaxDelay
+    );
+    wsReconnectTimer = setTimeout(() => {
+      wsReconnectTimer = null;
+      connectWebSocket();
+    }, delay);
+  }
+
+  function connectWebSocket(connectOpts?: { force?: boolean }) {
+    if (connectOpts?.force) {
+      wsReconnectAttempts.value = 0;
+      if (wsInstance) {
+        wsHadDisconnect = true;
+        forceDropSocket(wsInstance);
+      }
+    }
     if (
       !canConnect({
         isAuthed: auth.isAuthed.value,
@@ -96,16 +224,19 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     wsIntentionalClose = false;
     wsConnected.value = false;
 
-    let wasDisconnected = false;
     const socket = createConnection({
       wsUrl: WS_URL,
       token: auth.token.value!,
       onOpen: () => {
         if (wsInstance !== socket) return;
-        const shouldRefresh = wasDisconnected || wsReconnectAttempts.value > 0;
+        clearHeartbeatTimers();
+        const shouldRefresh = wsHadDisconnect || wsReconnectAttempts.value > 0;
+        wsHadDisconnect = false;
         wsReconnectAttempts.value = 0;
         serverOffline.value = false;
         wsConnected.value = true;
+        options?.onConnected?.();
+        startHeartbeat(socket);
         if (shouldRefresh && auth.token.value) {
           convs.loadConversationsList(auth.token.value, msgs.messages);
           call.handleNetworkResume();
@@ -113,54 +244,37 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
       },
       onMessage: (data) => {
         if (wsInstance !== socket) return;
+        clearPongTimeout();
+        if (data?.type === 'pong') return;
         handleWebSocketMessage(data);
       },
       onError: () => {
         if (wsInstance !== socket) return;
         if (!auth.isAuthed.value || wsIntentionalClose) return;
-        wasDisconnected = true;
+        wsHadDisconnect = true;
         serverOffline.value = true;
         wsConnected.value = false;
         convs.clearAllOnlineStatuses();
       },
       onClose: () => {
-        // Ignore close events from sockets that were already replaced.
         if (wsInstance !== socket) return;
-        const intentionalClose = wsIntentionalClose;
-        wasDisconnected = true;
+        clearHeartbeatTimers();
+        wsHadDisconnect = true;
         wsInstance = null;
         wsConnected.value = false;
         convs.clearAllOnlineStatuses();
-        if (
-          !shouldReconnect({
-            isAuthed: auth.isAuthed.value,
-            intentionalClose: intentionalClose || !auth.isAuthed.value,
-            attempts: wsReconnectAttempts.value,
-            maxAttempts: wsMaxReconnectAttempts,
-          })
-        ) {
-          if (intentionalClose || !auth.isAuthed.value) {
-            wsIntentionalClose = false;
-          }
-          if (!intentionalClose && auth.isAuthed.value) {
-            serverOffline.value = true;
-          }
-          return;
-        }
-        serverOffline.value = true;
-        wsReconnectAttempts.value++;
-        const delay = reconnectDelay(
-          wsReconnectAttempts.value,
-          wsReconnectBaseDelay,
-          wsReconnectMaxDelay
-        );
-        wsReconnectTimer = setTimeout(() => {
-          wsReconnectTimer = null;
-          connectWebSocket();
-        }, delay);
+        scheduleReconnect();
       },
     });
     wsInstance = socket;
+    wsConnectTimeoutTimer = setTimeout(() => {
+      wsConnectTimeoutTimer = null;
+      if (wsInstance === socket && socket.readyState === WebSocket.CONNECTING) {
+        wsHadDisconnect = true;
+        forceDropSocket(socket);
+        scheduleReconnect();
+      }
+    }, WS_CONNECT_TIMEOUT_MS);
   }
 
   async function handleWebSocketMessage(data: any) {
@@ -332,6 +446,7 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
     typingUsers,
     connectWebSocket,
     closeWebSocket,
+    verifyConnection,
     sendWsJson,
   };
 }

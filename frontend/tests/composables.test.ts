@@ -389,6 +389,41 @@ describe('Composables', () => {
       expect(isOffline.value).toBe(false);
       cleanup();
     });
+
+    it('recovers from stuck offline state via health probe and connection change', async () => {
+      let onlineCount = 0;
+      let networkChanges = 0;
+      const connTarget = new EventTarget();
+      Object.defineProperty(navigator, 'connection', { value: connTarget, configurable: true });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"status":"ok"}', { status: 200 }));
+
+      try {
+        const { isOffline, checkConnectivity, cleanup } = useNetworkStatus({
+          probeUrl: '/health',
+          onOnline: () => {
+            onlineCount += 1;
+          },
+          onNetworkChange: () => {
+            networkChanges += 1;
+          },
+        });
+
+        window.dispatchEvent(new Event('offline'));
+        expect(isOffline.value).toBe(true);
+
+        const ok = await checkConnectivity();
+        expect(ok).toBe(true);
+        expect(isOffline.value).toBe(false);
+        expect(onlineCount).toBe(1);
+
+        connTarget.dispatchEvent(new Event('change'));
+        expect(networkChanges).toBe(1);
+        cleanup();
+      } finally {
+        fetchSpy.mockRestore();
+        delete (navigator as any).connection;
+      }
+    });
   });
 
   describe('useAppWebSocket', () => {
@@ -398,6 +433,72 @@ describe('Composables', () => {
       expect(serverOffline.value).toBe(false);
       expect(wsReconnectAttempts.value).toBe(0);
       expect(typeof closeWebSocket).toBe('function');
+    });
+
+    it('replaces stale open socket on force reconnect and detects missing pong on verifyConnection', () => {
+      vi.useFakeTimers();
+      const auth = useAuth();
+      auth.setAuth({ token: 'tok', user_id: 1, username: 'u1', display_name: 'U1' });
+
+      const sockets: any[] = [];
+      class MockWS {
+        static OPEN = 1;
+        static CONNECTING = 0;
+        readyState = 1;
+        sent: string[] = [];
+        onopen: (() => void) | null = null;
+        onmessage: ((e: MessageEvent) => void) | null = null;
+        onerror: ((e: Event) => void) | null = null;
+        onclose: (() => void) | null = null;
+        closed = false;
+        constructor() {
+          sockets.push(this);
+        }
+        send(data: string) {
+          this.sent.push(data);
+        }
+        close() {
+          this.closed = true;
+          this.readyState = 3;
+        }
+      }
+
+      const origWS = globalThis.WebSocket;
+      (globalThis as any).WebSocket = MockWS;
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"conversations":[]}', { status: 200 }));
+
+      try {
+        let connectedCount = 0;
+        const ws = useAppWebSocket({
+          onConnected: () => {
+            connectedCount += 1;
+          },
+        });
+        ws.connectWebSocket();
+        expect(sockets).toHaveLength(1);
+        sockets[0].onopen?.();
+        expect(ws.wsConnected.value).toBe(true);
+        expect(connectedCount).toBe(1);
+
+        ws.connectWebSocket({ force: true });
+        expect(sockets[0].closed).toBe(true);
+        expect(sockets).toHaveLength(2);
+        sockets[1].onopen?.();
+        expect(ws.wsConnected.value).toBe(true);
+
+        ws.verifyConnection(1000);
+        expect(sockets[1].sent.some((s: string) => s.includes('"ping"'))).toBe(true);
+        vi.advanceTimersByTime(1100);
+        expect(sockets[1].closed).toBe(true);
+        expect(sockets).toHaveLength(3);
+
+        ws.closeWebSocket(true);
+      } finally {
+        fetchSpy.mockRestore();
+        (globalThis as any).WebSocket = origWS;
+        auth.clearAuth();
+        vi.useRealTimers();
+      }
     });
   });
 

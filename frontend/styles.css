@@ -2704,10 +2704,24 @@ dialog.modal[open] .confirm-modal-card {
     z-index: 9999;
     background: var(--danger);
     color: #ffffff;
-    text-align: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
     padding: 0.4rem 1rem;
     font-size: 0.8125rem;
     font-weight: 600;
+}
+
+.offline-banner-btn {
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    background: transparent;
+    color: #ffffff;
+    border-radius: var(--radius-full);
+    padding: 0.12rem 0.65rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
 }
 
 .update-banner {
