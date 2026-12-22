@@ -13,6 +13,8 @@ import CallManager from '@/components/call/CallManager.vue';
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue';
 import VideoCallOverlay from '@/components/call/VideoCallOverlay.vue';
 import { useCall } from '@/composables/useCall';
+import { useConfirm } from '@/composables/useConfirm';
+import { useToast } from '@/composables/useToast';
 import ProfileModal from '@/components/profile/ProfileModal.vue';
 import AboutTab from '@/components/profile/tabs/AboutTab.vue';
 import AppearanceTab from '@/components/profile/tabs/AppearanceTab.vue';
@@ -232,12 +234,13 @@ describe('Component Unit Tests', () => {
 
       expect(wrapper.classes()).toContain('sent');
       expect(wrapper.text()).toContain('سلام روز بخیر');
-      expect(wrapper.find('.message-status').exists()).toBe(true);
-      // Double check has 2 paths in SVG
-      expect(wrapper.findAll('.message-status svg path').length).toBe(2);
+      const status = wrapper.find('.message-status');
+      expect(status.exists()).toBe(true);
+      expect(status.classes()).toContain('status-read');
+      expect(status.attributes('title')).toBe('خوانده شد');
     });
 
-    it('renders single check for sent status on latest message', () => {
+    it('marks a sent message with sent status on the latest message', () => {
       const msg: Message = {
         id: 1,
         sender_id: 1,
@@ -256,9 +259,10 @@ describe('Component Unit Tests', () => {
         },
       });
 
-      expect(wrapper.find('.message-status').exists()).toBe(true);
-      // Single check has 1 path in SVG
-      expect(wrapper.findAll('.message-status svg path').length).toBe(1);
+      const status = wrapper.find('.message-status');
+      expect(status.exists()).toBe(true);
+      expect(status.classes()).toContain('status-sent');
+      expect(status.attributes('title')).toBe('ارسال شد');
     });
 
     it('does not show message status for older messages when newer sent message has same status', () => {
@@ -483,17 +487,20 @@ describe('Component Unit Tests', () => {
         },
       });
 
-      expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
-      expect(wrapper.find('.active-call-bar').exists()).toBe(false);
+      try {
+        expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
+        expect(wrapper.find('.active-call-bar').exists()).toBe(false);
 
-      await wrapper.find('.video-minimize-btn').trigger('click');
-      expect(wrapper.find('.video-call-overlay').exists()).toBe(false);
-      expect(wrapper.find('.active-call-bar').exists()).toBe(true);
+        await wrapper.find('.video-minimize-btn').trigger('click');
+        expect(wrapper.find('.video-call-overlay').exists()).toBe(false);
+        expect(wrapper.find('.active-call-bar').exists()).toBe(true);
 
-      await wrapper.find('.btn-expand-video').trigger('click');
-      expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
-
-      call.activeCall.value = null;
+        await wrapper.find('.btn-expand-video').trigger('click');
+        expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
+      } finally {
+        call.activeCall.value = null;
+        wrapper.unmount();
+      }
     });
   });
 
@@ -808,18 +815,49 @@ describe('Component Unit Tests', () => {
   });
 
   describe('ToastNotification.vue', () => {
-    it('renders toast container element', () => {
-      const wrapper = mount(ToastNotification);
-      expect(wrapper.find('#toast').exists()).toBe(true);
+    it('shows the active toast text and hides it after the duration', async () => {
+      vi.useFakeTimers();
+      try {
+        const { showToast } = useToast();
+        const wrapper = mount(ToastNotification);
+        showToast('ذخیره شد', 'success', 1000);
+        await wrapper.vm.$nextTick();
+
+        const toast = wrapper.find('#toast');
+        expect(toast.text()).toContain('ذخیره شد');
+        expect(toast.classes()).toContain('show');
+        expect(toast.classes()).toContain('success');
+
+        vi.advanceTimersByTime(1100);
+        await wrapper.vm.$nextTick();
+        expect(toast.classes()).not.toContain('show');
+        wrapper.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
   describe('ConfirmModal.vue', () => {
-    it('renders closed native dialog by default', () => {
+    it('displays confirmation content and resolves true when confirmed', async () => {
+      const { confirm, handleCancel } = useConfirm();
       const wrapper = mount(ConfirmModal);
-      const dialog = wrapper.find('dialog#confirm-modal');
-      expect(dialog.exists()).toBe(true);
-      expect((dialog.element as HTMLDialogElement).open).toBe(false);
+      try {
+        const promise = confirm({
+          title: 'تأیید حذف',
+          message: 'آیا مطمئن هستید؟',
+          variant: 'danger',
+        });
+        await wrapper.vm.$nextTick();
+
+        expect(wrapper.text()).toContain('تأیید حذف');
+        expect(wrapper.text()).toContain('آیا مطمئن هستید؟');
+        await wrapper.find('.btn-danger-confirm').trigger('click');
+        await expect(promise).resolves.toBe(true);
+      } finally {
+        handleCancel();
+        wrapper.unmount();
+      }
     });
   });
 
@@ -983,17 +1021,21 @@ describe('Component Unit Tests', () => {
         props: { conversation: conv, isActive: false },
       });
 
-      await wrapper.trigger('contextmenu', { clientX: 120, clientY: 240 });
-      expect(wrapper.emitted('open-menu')?.[0]).toEqual([{ x: 120, y: 240 }, conv]);
+      try {
+        await wrapper.trigger('contextmenu', { clientX: 120, clientY: 240 });
+        expect(wrapper.emitted('open-menu')?.[0]).toEqual([{ x: 120, y: 240 }, conv]);
 
-      await wrapper.trigger('touchstart', { touches: [{ clientX: 50, clientY: 60 }] });
-      vi.advanceTimersByTime(470);
-      expect(wrapper.emitted('open-menu')?.[1]).toEqual([{ x: 50, y: 60 }, conv]);
+        await wrapper.trigger('touchstart', { touches: [{ clientX: 50, clientY: 60 }] });
+        vi.advanceTimersByTime(470);
+        expect(wrapper.emitted('open-menu')?.[1]).toEqual([{ x: 50, y: 60 }, conv]);
 
-      await wrapper.trigger('touchend');
-      await wrapper.trigger('click');
-      expect(wrapper.emitted('select')).toBeFalsy();
-      vi.useRealTimers();
+        await wrapper.trigger('touchend');
+        await wrapper.trigger('click');
+        expect(wrapper.emitted('select')).toBeFalsy();
+      } finally {
+        vi.useRealTimers();
+        wrapper.unmount();
+      }
     });
 
     it('hides actions for pending messages and copy for media in MessageContextMenu', async () => {

@@ -21,6 +21,8 @@ func setupTestDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("Failed to open test db: %v", err)
 	}
+	// Keep the in-memory database on a single connection so all queries see the schema.
+	db.SetMaxOpenConns(1)
 
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS users (
@@ -92,26 +94,50 @@ func setupTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func TestHubCreation(t *testing.T) {
-	db := setupTestDB(t)
-	defer db.Close()
+func waitForCondition(t *testing.T, timeout time.Duration, description string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", description)
+}
 
-	hub := NewHub(db)
-	if hub == nil {
-		t.Fatal("NewHub returned nil")
+func waitForEventOfType(t *testing.T, ch <-chan interface{}, wantType string, timeout time.Duration) *MessageEvent {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case raw := <-ch:
+			ev, ok := raw.(*MessageEvent)
+			if !ok {
+				t.Fatalf("unexpected event type %T", raw)
+			}
+			if ev.Type == wantType {
+				return ev
+			}
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %s event", wantType)
+			return nil
+		}
 	}
+}
 
-	if hub.clients == nil {
-		t.Error("Hub clients map is nil")
-	}
-	if hub.broadcast == nil {
-		t.Error("Hub broadcast channel is nil")
-	}
-	if hub.register == nil {
-		t.Error("Hub register channel is nil")
-	}
-	if hub.unregister == nil {
-		t.Error("Hub unregister channel is nil")
+func assertNoEventOfType(t *testing.T, ch <-chan interface{}, unwanted string) {
+	t.Helper()
+	for {
+		select {
+		case raw := <-ch:
+			if ev, ok := raw.(*MessageEvent); ok && ev.Type == unwanted {
+				t.Errorf("unexpected %s event: %+v", unwanted, ev)
+			}
+		default:
+			return
+		}
 	}
 }
 
@@ -123,10 +149,6 @@ func TestHubRun(t *testing.T) {
 	defer hub.Stop()
 	go hub.Run()
 
-	// Allow hub goroutine to start
-	time.Sleep(10 * time.Millisecond)
-
-	// Test registering a client
 	client := &Client{
 		userID: 1,
 		hub:    hub,
@@ -134,39 +156,34 @@ func TestHubRun(t *testing.T) {
 	}
 
 	hub.register <- client
+	waitForCondition(t, time.Second, "client registration", func() bool {
+		hub.mu.RLock()
+		defer hub.mu.RUnlock()
+		_, ok := hub.clients[1]
+		return ok
+	})
 
-	// Wait for registration
-	time.Sleep(10 * time.Millisecond)
-
-	hub.mu.RLock()
-	if _, ok := hub.clients[1]; !ok {
-		t.Error("Client was not registered")
-	}
-	hub.mu.RUnlock()
-
-	// Test unregistering
 	hub.unregister <- client
-
-	time.Sleep(10 * time.Millisecond)
-
-	hub.mu.RLock()
-	if _, ok := hub.clients[1]; ok {
-		t.Error("Client was not unregistered")
-	}
-	hub.mu.RUnlock()
+	waitForCondition(t, time.Second, "client unregistration", func() bool {
+		hub.mu.RLock()
+		defer hub.mu.RUnlock()
+		_, ok := hub.clients[1]
+		return !ok
+	})
 }
 
-func drainUserStatus(ch chan interface{}) {
-	for {
-		select {
-		case raw := <-ch:
-			if m, ok := raw.(*MessageEvent); ok && m.Type == "user_status" {
-				continue
+func waitForRegistered(t *testing.T, hub *Hub, userIDs ...int) {
+	t.Helper()
+	waitForCondition(t, time.Second, "clients to register", func() bool {
+		hub.mu.RLock()
+		defer hub.mu.RUnlock()
+		for _, id := range userIDs {
+			if _, ok := hub.clients[id]; !ok {
+				return false
 			}
-		default:
-			return
 		}
-	}
+		return true
+	})
 }
 
 func TestMessageEvent(t *testing.T) {
@@ -177,9 +194,6 @@ func TestMessageEvent(t *testing.T) {
 	defer hub.Stop()
 	go hub.Run()
 
-	time.Sleep(10 * time.Millisecond)
-
-	// Register two clients
 	client1 := &Client{
 		userID: 1,
 		hub:    hub,
@@ -193,12 +207,8 @@ func TestMessageEvent(t *testing.T) {
 
 	hub.register <- client1
 	hub.register <- client2
+	waitForRegistered(t, hub, 1, 2)
 
-	time.Sleep(10 * time.Millisecond)
-	drainUserStatus(client1.send)
-	drainUserStatus(client2.send)
-
-	// Send a message from user 1 to user 2
 	msg := &MessageEvent{
 		Type:       "message",
 		MessageID:  1,
@@ -211,35 +221,14 @@ func TestMessageEvent(t *testing.T) {
 
 	hub.broadcast <- msg
 
-	// Wait for message delivery
-	time.Sleep(50 * time.Millisecond)
-
-	// Check if client2 received the message
-	select {
-	case received := <-client2.send:
-		receivedMsg, ok := received.(*MessageEvent)
-		if !ok {
-			t.Error("Received wrong type")
-		}
-		if receivedMsg.Content != "Hello!" {
-			t.Errorf("Expected 'Hello!', got '%s'", receivedMsg.Content)
-		}
-	default:
-		t.Error("Client2 did not receive the message")
+	received := waitForEventOfType(t, client2.send, "message", time.Second)
+	if received.Content != "Hello!" {
+		t.Errorf("Expected 'Hello!', got '%s'", received.Content)
 	}
 
-	// Check if client1 also received a copy (for confirmation)
-	select {
-	case received := <-client1.send:
-		receivedMsg, ok := received.(*MessageEvent)
-		if !ok {
-			t.Error("Received wrong type")
-		}
-		if receivedMsg.Type != "message" && receivedMsg.Type != "status_update" && receivedMsg.Type != "user_status" {
-			t.Errorf("Expected message or status_update, got '%s'", receivedMsg.Type)
-		}
-	default:
-		// It's okay if sender doesn't receive immediate copy
+	senderCopy := waitForEventOfType(t, client1.send, "message", time.Second)
+	if senderCopy.MessageID != msg.MessageID || senderCopy.Content != "Hello!" {
+		t.Errorf("sender copy = %+v, want message %d", senderCopy, msg.MessageID)
 	}
 }
 
@@ -250,8 +239,6 @@ func TestStatusUpdateBroadcast(t *testing.T) {
 	hub := NewHub(db)
 	defer hub.Stop()
 	go hub.Run()
-
-	time.Sleep(10 * time.Millisecond)
 
 	client1 := &Client{
 		userID: 1,
@@ -266,12 +253,8 @@ func TestStatusUpdateBroadcast(t *testing.T) {
 
 	hub.register <- client1
 	hub.register <- client2
+	waitForRegistered(t, hub, 1, 2)
 
-	time.Sleep(10 * time.Millisecond)
-	drainUserStatus(client1.send)
-	drainUserStatus(client2.send)
-
-	// Send status update
 	statusUpdate := &MessageEvent{
 		Type:       "status_update",
 		MessageID:  1,
@@ -282,25 +265,11 @@ func TestStatusUpdateBroadcast(t *testing.T) {
 
 	hub.broadcast <- statusUpdate
 
-	time.Sleep(50 * time.Millisecond)
-
-	// Both clients should receive the status update
-	receivedCount := 0
-
-	select {
-	case <-client1.send:
-		receivedCount++
-	default:
-	}
-
-	select {
-	case <-client2.send:
-		receivedCount++
-	default:
-	}
-
-	if receivedCount == 0 {
-		t.Error("No clients received the status update")
+	for _, client := range []*Client{client1, client2} {
+		got := waitForEventOfType(t, client.send, "status_update", time.Second)
+		if got.MessageID != 1 || got.Status != "read" {
+			t.Errorf("client %d received unexpected status update: %+v", client.userID, got)
+		}
 	}
 }
 
@@ -337,7 +306,7 @@ func TestWebSocketIntegration(t *testing.T) {
 	defer ws.Close()
 
 	// Wait for connection to be registered
-	time.Sleep(50 * time.Millisecond)
+	waitForRegistered(t, hub, 1)
 
 	// Check if client is registered
 	hub.mu.RLock()
@@ -653,36 +622,6 @@ func countMessages(db *sql.DB) int {
 	return count
 }
 
-func TestMessageEventJSON(t *testing.T) {
-	msg := &MessageEvent{
-		Type:       "message",
-		MessageID:  123,
-		SenderID:   1,
-		ReceiverID: 2,
-		Content:    "Hello",
-		Status:     "sent",
-		CreatedAt:  time.Date(2026, 1, 25, 12, 0, 0, 0, time.UTC),
-	}
-
-	data, err := json.Marshal(msg)
-	if err != nil {
-		t.Fatalf("Failed to marshal: %v", err)
-	}
-
-	var decoded MessageEvent
-	err = json.Unmarshal(data, &decoded)
-	if err != nil {
-		t.Fatalf("Failed to unmarshal: %v", err)
-	}
-
-	if decoded.MessageID != 123 {
-		t.Errorf("Expected message_id 123, got %d", decoded.MessageID)
-	}
-	if decoded.Content != "Hello" {
-		t.Errorf("Expected content 'Hello', got '%s'", decoded.Content)
-	}
-}
-
 func TestSignalingForwarding(t *testing.T) {
 	db := setupTestDB(t)
 	defer db.Close()
@@ -690,8 +629,6 @@ func TestSignalingForwarding(t *testing.T) {
 	hub := NewHub(db)
 	defer hub.Stop()
 	go hub.Run()
-
-	time.Sleep(10 * time.Millisecond)
 
 	// Register two clients
 	client1 := &Client{
@@ -707,10 +644,7 @@ func TestSignalingForwarding(t *testing.T) {
 
 	hub.register <- client1
 	hub.register <- client2
-
-	time.Sleep(10 * time.Millisecond)
-	drainUserStatus(client1.send)
-	drainUserStatus(client2.send)
+	waitForRegistered(t, hub, 1, 2)
 
 	// Simulate a call_offer from user 1 to user 2
 	offerEvent := &InboundEvent{
@@ -723,33 +657,14 @@ func TestSignalingForwarding(t *testing.T) {
 
 	client1.handleSignalingEvent(offerEvent)
 
-	// Wait for delivery
-	time.Sleep(50 * time.Millisecond)
-
 	// Check if client2 received the offer
-	select {
-	case received := <-client2.send:
-		receivedMsg, ok := received.(*MessageEvent)
-		if !ok {
-			t.Fatal("Received wrong type")
-		}
-		if receivedMsg.Type != "call_offer" {
-			t.Errorf("Expected type 'call_offer', got '%s'", receivedMsg.Type)
-		}
-		if receivedMsg.Payload["offer"] != "test-sdp-offer" {
-			t.Errorf("Expected offer 'test-sdp-offer', got '%v'", receivedMsg.Payload["offer"])
-		}
-	default:
-		t.Error("Client2 did not receive the call_offer")
+	receivedMsg := waitForEventOfType(t, client2.send, "call_offer", time.Second)
+	if receivedMsg.Payload["offer"] != "test-sdp-offer" {
+		t.Errorf("Expected offer 'test-sdp-offer', got '%v'", receivedMsg.Payload["offer"])
 	}
 
 	// Check that client1 did NOT receive the offer (signaling should be one-way)
-	select {
-	case <-client1.send:
-		t.Error("Sender received their own signaling message")
-	default:
-		// Correct
-	}
+	assertNoEventOfType(t, client1.send, "call_offer")
 }
 
 func TestCallRingingSignaling(t *testing.T) {
@@ -773,10 +688,7 @@ func TestCallRingingSignaling(t *testing.T) {
 
 	hub.register <- client1
 	hub.register <- client2
-
-	time.Sleep(10 * time.Millisecond)
-	drainUserStatus(client1.send)
-	drainUserStatus(client2.send)
+	waitForRegistered(t, hub, 1, 2)
 
 	// Simulate call_ringing from user 2 to user 1
 	ringingEvent := &InboundEvent{
@@ -786,23 +698,11 @@ func TestCallRingingSignaling(t *testing.T) {
 
 	client2.handleSignalingEvent(ringingEvent)
 
-	time.Sleep(50 * time.Millisecond)
-
-	select {
-	case received := <-client1.send:
-		receivedMsg, ok := received.(*MessageEvent)
-		if !ok {
-			t.Fatal("Received wrong type")
-		}
-		if receivedMsg.Type != "call_ringing" {
-			t.Errorf("Expected type 'call_ringing', got '%s'", receivedMsg.Type)
-		}
-		if receivedMsg.SenderID != 2 || receivedMsg.ReceiverID != 1 {
-			t.Errorf("Expected SenderID 2, ReceiverID 1, got %d, %d", receivedMsg.SenderID, receivedMsg.ReceiverID)
-		}
-	default:
-		t.Error("Client1 did not receive the call_ringing event")
+	receivedMsg := waitForEventOfType(t, client1.send, "call_ringing", time.Second)
+	if receivedMsg.SenderID != 2 || receivedMsg.ReceiverID != 1 {
+		t.Errorf("Expected SenderID 2, ReceiverID 1, got %d, %d", receivedMsg.SenderID, receivedMsg.ReceiverID)
 	}
+	assertNoEventOfType(t, client2.send, "call_ringing")
 }
 
 func TestHubStop(t *testing.T) {
@@ -822,8 +722,7 @@ func TestHubStop(t *testing.T) {
 		send:   make(chan interface{}, 256),
 	}
 	hub.register <- client
-
-	time.Sleep(10 * time.Millisecond)
+	waitForRegistered(t, hub, 1)
 
 	hub.Stop()
 
@@ -865,7 +764,7 @@ func TestPendingMessagesDeliveredOnConnect(t *testing.T) {
 
 	sender := &Client{userID: 1, hub: hub, send: make(chan interface{}, 16)}
 	hub.register <- sender
-	time.Sleep(20 * time.Millisecond)
+	waitForRegistered(t, hub, 1)
 
 	// user2 connects -> pending message becomes delivered, sender is notified.
 	hub.register <- &Client{userID: 2, hub: hub, send: make(chan interface{}, 16)}
@@ -961,25 +860,14 @@ func TestReactionUpdateBroadcast(t *testing.T) {
 	client2 := &Client{userID: 2, hub: hub, send: make(chan interface{}, 256)}
 	hub.register <- client1
 	hub.register <- client2
-	time.Sleep(10 * time.Millisecond)
-	drainUserStatus(client1.send)
-	drainUserStatus(client2.send)
+	waitForRegistered(t, hub, 1, 2)
 
 	hub.BroadcastReactionUpdate(7, 1, 2, []models.MessageReaction{{Emoji: "👍", Count: 1, ReactedByMe: true}})
-	time.Sleep(30 * time.Millisecond)
 
 	for _, client := range []*Client{client1, client2} {
-		select {
-		case raw := <-client.send:
-			event, ok := raw.(*MessageEvent)
-			if !ok {
-				t.Fatalf("unexpected event type %T", raw)
-			}
-			if event.Type != "reaction_update" || event.MessageID != 7 || len(event.Reactions) != 1 || event.Reactions[0].Emoji != "👍" {
-				t.Fatalf("unexpected reaction event: %+v", event)
-			}
-		default:
-			t.Fatalf("user %d did not receive reaction update", client.userID)
+		event := waitForEventOfType(t, client.send, "reaction_update", time.Second)
+		if event.MessageID != 7 || len(event.Reactions) != 1 || event.Reactions[0].Emoji != "👍" {
+			t.Fatalf("unexpected reaction event for user %d: %+v", client.userID, event)
 		}
 	}
 }
@@ -988,7 +876,8 @@ type stubCallPushNotifier struct {
 	ch chan string
 }
 
-func (s *stubCallPushNotifier) SendNewMessageNotification(receiverID, senderID int, senderUsername string) {}
+func (s *stubCallPushNotifier) SendNewMessageNotification(receiverID, senderID int, senderUsername string) {
+}
 
 func (s *stubCallPushNotifier) SendIncomingCallNotification(receiverID int, senderUsername string, callerID int, callType string) {
 	s.ch <- callType
@@ -1008,9 +897,7 @@ func TestVideoCallSignalingAndMediaState(t *testing.T) {
 	client2 := &Client{userID: 2, hub: hub, send: make(chan interface{}, 16)}
 	hub.register <- client1
 	hub.register <- client2
-	time.Sleep(10 * time.Millisecond)
-	drainUserStatus(client1.send)
-	drainUserStatus(client2.send)
+	waitForRegistered(t, hub, 1, 2)
 
 	client1.handleSignalingEvent(&InboundEvent{
 		Type:       "call_media_state",

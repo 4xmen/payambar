@@ -540,6 +540,9 @@ func TestMessages(t *testing.T) {
 	})
 
 	t.Run("mark as delivered", func(t *testing.T) {
+		if _, err := testDB.Exec("UPDATE messages SET status = 'sent', delivered_at = NULL, read_at = NULL WHERE id = ?", msgID); err != nil {
+			t.Fatalf("reset: %v", err)
+		}
 		req := httptest.NewRequest("PUT", "/api/messages/"+strconv.FormatInt(msgID, 10)+"/delivered", nil)
 		req.Header.Set("Authorization", "Bearer "+token2)
 		w := httptest.NewRecorder()
@@ -549,10 +552,16 @@ func TestMessages(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Errorf("MarkAsDelivered() status = %d, want 200", w.Code)
 		}
+		var status string
+		var deliveredAt sql.NullString
+		testDB.QueryRow("SELECT status, delivered_at FROM messages WHERE id = ?", msgID).Scan(&status, &deliveredAt)
+		if status != "delivered" || !deliveredAt.Valid {
+			t.Errorf("message not marked delivered: status=%q delivered_at=%v", status, deliveredAt)
+		}
 	})
 
 	t.Run("mark conversation as read", func(t *testing.T) {
-		if _, err := testDB.Exec("UPDATE messages SET status = 'sent', read_at = NULL WHERE id = ?", msgID); err != nil {
+		if _, err := testDB.Exec("UPDATE messages SET status = 'sent', delivered_at = NULL, read_at = NULL WHERE id = ?", msgID); err != nil {
 			t.Fatalf("reset: %v", err)
 		}
 		req := httptest.NewRequest("PUT", "/api/users/"+strconv.Itoa(user1ID)+"/read", nil)
@@ -571,6 +580,9 @@ func TestMessages(t *testing.T) {
 	})
 
 	t.Run("mark as read", func(t *testing.T) {
+		if _, err := testDB.Exec("UPDATE messages SET status = 'sent', delivered_at = NULL, read_at = NULL WHERE id = ?", msgID); err != nil {
+			t.Fatalf("reset: %v", err)
+		}
 		req := httptest.NewRequest("PUT", "/api/messages/"+strconv.FormatInt(msgID, 10)+"/read", nil)
 		req.Header.Set("Authorization", "Bearer "+token2)
 		w := httptest.NewRecorder()
@@ -579,6 +591,12 @@ func TestMessages(t *testing.T) {
 
 		if w.Code != http.StatusOK {
 			t.Errorf("MarkAsRead() status = %d, want 200", w.Code)
+		}
+		var status string
+		var readAt sql.NullString
+		testDB.QueryRow("SELECT status, read_at FROM messages WHERE id = ?", msgID).Scan(&status, &readAt)
+		if status != "read" || !readAt.Valid {
+			t.Errorf("message not marked read: status=%q read_at=%v", status, readAt)
 		}
 	})
 

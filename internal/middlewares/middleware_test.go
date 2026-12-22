@@ -1,9 +1,12 @@
 package middlewares
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -162,11 +165,35 @@ func TestCors(t *testing.T) {
 func TestServerErrorLogger(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
+	var logs bytes.Buffer
+	origWriter := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logs)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(origWriter)
+		log.SetFlags(origFlags)
+	}()
+
 	router := gin.New()
 	router.Use(ServerErrorLogger())
+	router.GET("/ok", func(c *gin.Context) {
+		c.String(http.StatusOK, "fine")
+	})
 	router.GET("/server-error", func(c *gin.Context) {
+		_ = c.Error(errors.New("boom"))
 		c.String(http.StatusInternalServerError, "database connection failed")
 	})
+
+	okReq := httptest.NewRequest(http.MethodGet, "/ok", nil)
+	okW := httptest.NewRecorder()
+	router.ServeHTTP(okW, okReq)
+	if okW.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", okW.Code)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("successful request should not be logged, got %q", logs.String())
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/server-error", nil)
 	w := httptest.NewRecorder()
@@ -174,6 +201,13 @@ func TestServerErrorLogger(t *testing.T) {
 
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", w.Code)
+	}
+
+	logged := logs.String()
+	for _, want := range []string{"HTTP 500", "GET", "/server-error", "boom", "database connection failed"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log output %q missing %q", logged, want)
+		}
 	}
 }
 

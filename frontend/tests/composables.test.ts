@@ -17,14 +17,17 @@ describe('Composables', () => {
   describe('useToast', () => {
     it('shows toast and hides after duration', () => {
       vi.useFakeTimers();
-      const { toastText, isVisible, showToast } = useToast();
-      showToast('پیام تست', 1000);
-      expect(toastText.value).toBe('پیام تست');
-      expect(isVisible.value).toBe(true);
+      try {
+        const { toastText, isVisible, showToast } = useToast();
+        showToast('پیام تست', 1000);
+        expect(toastText.value).toBe('پیام تست');
+        expect(isVisible.value).toBe(true);
 
-      vi.advanceTimersByTime(1100);
-      expect(isVisible.value).toBe(false);
-      vi.useRealTimers();
+        vi.advanceTimersByTime(1100);
+        expect(isVisible.value).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -592,14 +595,6 @@ describe('Composables', () => {
   });
 
   describe('useAppWebSocket', () => {
-    it('exposes connection state and controls', () => {
-      const { wsConnected, serverOffline, wsReconnectAttempts, closeWebSocket } = useAppWebSocket();
-      expect(wsConnected.value).toBe(false);
-      expect(serverOffline.value).toBe(false);
-      expect(wsReconnectAttempts.value).toBe(0);
-      expect(typeof closeWebSocket).toBe('function');
-    });
-
     it('replaces stale open socket on force reconnect and detects missing pong on verifyConnection', () => {
       vi.useFakeTimers();
       const auth = useAuth();

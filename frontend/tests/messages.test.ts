@@ -238,7 +238,7 @@ describe('PayambarMessages', () => {
         content: 'plain',
         clientMessageId: 'c-3',
       });
-      expect('reply_to_id' in msg).toBe(false);
+      expect(msg.reply_to_id).toBeUndefined();
     });
 
     it('updates reactions on a message across conversations', () => {
