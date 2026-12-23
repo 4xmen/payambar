@@ -1,22 +1,40 @@
 import type { CallMediaType, WebRTCConfig } from '../types';
 import { authHeaders } from './api';
 
-export async function fetchWebRTCConfig(
+export interface WebRTCConfigResult {
+  iceServers: RTCIceServer[];
+  ttlSeconds?: number;
+}
+
+export async function fetchWebRTCConfigDetails(
   apiUrl: string,
   token: string
-): Promise<RTCIceServer[] | null> {
+): Promise<WebRTCConfigResult | null> {
   try {
     const res = await fetch(`${apiUrl}/webrtc/config`, {
       headers: authHeaders(token),
     });
     if (res.ok) {
       const data: WebRTCConfig = await res.json();
-      return data.iceServers || [];
+      return {
+        iceServers: data.iceServers || [],
+        ttlSeconds: typeof data.ttl === 'number' && Number.isFinite(data.ttl) && data.ttl > 0
+          ? data.ttl
+          : undefined,
+      };
     }
   } catch (err) {
     console.error('Error fetching WebRTC config:', err);
   }
   return null;
+}
+
+export async function fetchWebRTCConfig(
+  apiUrl: string,
+  token: string
+): Promise<RTCIceServer[] | null> {
+  const result = await fetchWebRTCConfigDetails(apiUrl, token);
+  return result ? result.iceServers : null;
 }
 
 export function setupMediaSession(

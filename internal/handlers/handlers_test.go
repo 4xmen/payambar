@@ -9,18 +9,22 @@ import (
 	"image/color"
 	"image/jpeg"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/4xmen/payambar/internal/auth"
 	"github.com/4xmen/payambar/internal/models"
 	"github.com/disintegration/imaging"
 	"github.com/gin-gonic/gin"
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/pion/turn/v4"
 )
 
 var (
@@ -778,6 +782,84 @@ func TestGetWebRTCConfig(t *testing.T) {
 		}
 		if resp.IceServers[1]["credential"] != "turnpass" {
 			t.Fatalf("unexpected TURN credential: %v", resp.IceServers[1]["credential"])
+		}
+	})
+
+	t.Run("issues ephemeral TURN REST credentials when secret is configured", func(t *testing.T) {
+		secret := "turn-shared-secret"
+		h := NewMessageHandler(testDB, nil, testUploadDir, 10_485_760, "stun:stun.example.com:19302", "turn:turn.example.com:3478", "staticuser", "staticpass", nil)
+		h.ConfigureTurnREST(secret, 2*time.Hour)
+
+		r := gin.New()
+		a := NewAuthHandler(testAuthSvc)
+		g := r.Group("/api")
+		g.Use(a.AuthMiddleware())
+		g.GET("/webrtc/config", h.GetWebRTCConfig)
+
+		req := httptest.NewRequest("GET", "/api/webrtc/config", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetWebRTCConfig() status = %d, want 200", w.Code)
+		}
+		if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", cc)
+		}
+
+		var resp struct {
+			IceServers []map[string]interface{} `json:"iceServers"`
+			TTL        int64                    `json:"ttl"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("failed to unmarshal response: %v", err)
+		}
+
+		if resp.TTL != 7200 {
+			t.Fatalf("ttl = %d, want 7200", resp.TTL)
+		}
+		if len(resp.IceServers) != 2 {
+			t.Fatalf("expected STUN + TURN entries, got %d", len(resp.IceServers))
+		}
+
+		username, _ := resp.IceServers[1]["username"].(string)
+		credential, _ := resp.IceServers[1]["credential"].(string)
+		if username == "staticuser" || credential == "staticpass" || credential == secret {
+			t.Fatalf("leaked static TURN secret/credentials in response: username=%q", username)
+		}
+		parts := strings.SplitN(username, ":", 2)
+		if len(parts) != 2 || parts[1] != strconv.Itoa(userID) {
+			t.Fatalf("unexpected TURN REST username format: %q", username)
+		}
+
+		expiry, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || expiry <= time.Now().Unix() {
+			t.Fatalf("expected future expiry timestamp in username %q", username)
+		}
+
+		authHandler := turn.LongTermTURNRESTAuthHandler(secret, nil)
+		key, ok := authHandler(username, "payambar.local", &net.UDPAddr{IP: net.ParseIP("198.51.100.2"), Port: 12345})
+		if !ok {
+			t.Fatalf("generated TURN REST username %q failed auth handler", username)
+		}
+		wantKey := turn.GenerateAuthKey(username, "payambar.local", credential)
+		if string(key) != string(wantKey) {
+			t.Fatalf("generated TURN REST credential did not match auth handler key")
+		}
+	})
+
+	t.Run("rejects request without user_id context", func(t *testing.T) {
+		h := NewMessageHandler(testDB, nil, testUploadDir, 10_485_760, "stun:stun.example.com:19302", "", "", "", nil)
+		r := gin.New()
+		r.GET("/api/webrtc/config", h.GetWebRTCConfig)
+
+		req := httptest.NewRequest("GET", "/api/webrtc/config", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("GetWebRTCConfig() without user_id status = %d, want 401", w.Code)
 		}
 	})
 }

@@ -63,6 +63,7 @@ func RunServer(cfg *config.Config) error {
 			ExternalIP:    cfg.TurnExternalIP,
 			Username:      cfg.TurnUsername,
 			Password:      cfg.TurnPassword,
+			Secret:        cfg.TurnSecret,
 		})
 		if err != nil {
 			return fmt.Errorf("failed to initialize embedded TURN server: %w", err)
@@ -107,6 +108,13 @@ func RunServer(cfg *config.Config) error {
 	}
 
 	msgHandler := handlers.NewMessageHandler(database.GetConn(), hub, cfg.FileStoragePath, cfg.MaxUploadSize, cfg.StunServers, turnServerURL, cfg.TurnUsername, cfg.TurnPassword, pushNotifier)
+	turnSecret := cfg.TurnSecret
+	if turnSecret == "" && cfg.TurnEnabled {
+		turnSecret = cfg.TurnPassword
+	}
+	if turnSecret != "" {
+		msgHandler.ConfigureTurnREST(turnSecret, cfg.TurnCredentialTTL)
+	}
 
 	// Setup router
 	if cfg.Environment == "production" {

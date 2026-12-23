@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestLoadTurnConfigDefaults(t *testing.T) {
 	t.Setenv("TURN_ENABLED", "")
@@ -18,6 +21,9 @@ func TestLoadTurnConfigDefaults(t *testing.T) {
 	if cfg.TurnRelayMinPort != 49152 || cfg.TurnRelayMaxPort != 49252 {
 		t.Fatalf("unexpected default relay range: %d-%d", cfg.TurnRelayMinPort, cfg.TurnRelayMaxPort)
 	}
+	if cfg.TurnCredentialTTL != 12*time.Hour {
+		t.Fatalf("expected default TURN credential TTL 12h, got %v", cfg.TurnCredentialTTL)
+	}
 }
 
 func TestLoadTurnConfigFromEnv(t *testing.T) {
@@ -30,6 +36,8 @@ func TestLoadTurnConfigFromEnv(t *testing.T) {
 	t.Setenv("TURN_RELAY_ADDRESS", "127.0.0.1")
 	t.Setenv("TURN_RELAY_MIN_PORT", "50000")
 	t.Setenv("TURN_RELAY_MAX_PORT", "50050")
+	t.Setenv("TURN_SECRET", "super-secret")
+	t.Setenv("TURN_CREDENTIAL_TTL", "6h")
 
 	cfg := Load()
 	if !cfg.TurnEnabled {
@@ -52,5 +60,11 @@ func TestLoadTurnConfigFromEnv(t *testing.T) {
 	}
 	if cfg.TurnRelayMinPort != 50000 || cfg.TurnRelayMaxPort != 50050 {
 		t.Fatalf("unexpected TURN relay range: %d-%d", cfg.TurnRelayMinPort, cfg.TurnRelayMaxPort)
+	}
+	if cfg.TurnSecret != "super-secret" {
+		t.Fatalf("unexpected TURN secret: %s", cfg.TurnSecret)
+	}
+	if cfg.TurnCredentialTTL != 6*time.Hour {
+		t.Fatalf("unexpected TURN credential TTL: %v", cfg.TurnCredentialTTL)
 	}
 }

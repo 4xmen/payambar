@@ -147,6 +147,7 @@ export interface ActiveCall {
 
 export interface WebRTCConfig {
   iceServers: RTCIceServer[];
+  ttl?: number;
 }
 
 export interface MenuAnchor {

@@ -20,6 +20,7 @@ type Config struct {
 	ExternalIP    string
 	Username      string
 	Password      string
+	Secret        string
 }
 
 // Server wraps the Pion TURN server lifecycle.
@@ -43,8 +44,8 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Realm == "" {
 		return nil, errors.New("turn realm is required")
 	}
-	if cfg.Username == "" || cfg.Password == "" {
-		return nil, errors.New("turn username and password are required")
+	if cfg.Secret == "" && cfg.Password == "" {
+		return nil, errors.New("turn secret or password is required")
 	}
 	if cfg.RelayAddress == "" {
 		cfg.RelayAddress = "0.0.0.0"
@@ -84,22 +85,20 @@ func (s *Server) Start() error {
 		MaxPort:      s.cfg.RelayMaxPort,
 	}
 
+	loggerFactory := logging.NewDefaultLoggerFactory()
 	server, err := turn.NewServer(turn.ServerConfig{
 		Realm:         s.cfg.Realm,
-		LoggerFactory: logging.NewDefaultLoggerFactory(),
-		AuthHandler: func(username, realm string, srcAddr net.Addr) ([]byte, bool) {
-			if username != s.cfg.Username {
-				return nil, false
-			}
-			return turn.GenerateAuthKey(username, realm, s.cfg.Password), true
-		},
+		LoggerFactory: loggerFactory,
+		AuthHandler:   turn.LongTermTURNRESTAuthHandler(s.effectiveSecret(), loggerFactory.NewLogger("turn")),
 		PacketConnConfigs: []turn.PacketConnConfig{{
 			PacketConn:            udpConn,
 			RelayAddressGenerator: relayGenerator,
+			PermissionHandler:     allowSafePeerPermission,
 		}},
 		ListenerConfigs: []turn.ListenerConfig{{
 			Listener:              tcpListener,
 			RelayAddressGenerator: relayGenerator,
+			PermissionHandler:     allowSafePeerPermission,
 		}},
 	})
 	if err != nil {
@@ -131,6 +130,24 @@ func (s *Server) Close() error {
 		s.tcpListener = nil
 	}
 	return closeErr
+}
+
+func (s *Server) effectiveSecret() string {
+	if s.cfg.Secret != "" {
+		return s.cfg.Secret
+	}
+	return s.cfg.Password
+}
+
+func allowSafePeerPermission(_ net.Addr, peerIP net.IP) bool {
+	if peerIP == nil {
+		return false
+	}
+	return !peerIP.IsLoopback() &&
+		!peerIP.IsUnspecified() &&
+		!peerIP.IsMulticast() &&
+		!peerIP.IsLinkLocalUnicast() &&
+		!peerIP.IsLinkLocalMulticast()
 }
 
 func resolveRelayIP(externalIP string) (net.IP, error) {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/4xmen/payambar/internal/imgutil"
 	"github.com/4xmen/payambar/internal/models"
 	"github.com/gin-gonic/gin"
+	"github.com/pion/turn/v4"
 )
 
 func parseSQLiteTimestamp(value string) (time.Time, bool) {
@@ -80,6 +82,8 @@ type MessageHandler struct {
 	turnServer     string
 	turnUsername   string
 	turnPassword   string
+	turnSecret     string
+	turnTTL        time.Duration
 	vapidPublicKey string
 }
 
@@ -145,6 +149,15 @@ func NewMessageHandler(db *sql.DB, onlineChecker OnlineChecker, uploadDir string
 		turnUsername:   turnUsername,
 		turnPassword:   turnPassword,
 		vapidPublicKey: vapidKey,
+	}
+}
+
+func (h *MessageHandler) ConfigureTurnREST(secret string, ttl time.Duration) {
+	h.turnSecret = secret
+	if ttl > 0 {
+		h.turnTTL = ttl
+	} else {
+		h.turnTTL = 12 * time.Hour
 	}
 }
 
@@ -1935,6 +1948,12 @@ func (h *MessageHandler) GetMyProfile(c *gin.Context) {
 
 // GetWebRTCConfig returns STUN/TURN server configuration
 func (h *MessageHandler) GetWebRTCConfig(c *gin.Context) {
+	userID, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": __("unauthorized")})
+		return
+	}
+
 	iceServers := []gin.H{}
 
 	// Add STUN servers
@@ -1945,6 +1964,8 @@ func (h *MessageHandler) GetWebRTCConfig(c *gin.Context) {
 			iceServers = append(iceServers, gin.H{"urls": s})
 		}
 	}
+
+	var responseTTL int64
 
 	// Add TURN server if configured (provide both UDP and TCP for mobile compatibility)
 	if h.turnServer != "" {
@@ -1959,16 +1980,37 @@ func (h *MessageHandler) GetWebRTCConfig(c *gin.Context) {
 		turnConfig := gin.H{
 			"urls": turnUrls,
 		}
-		if h.turnUsername != "" {
-			turnConfig["username"] = h.turnUsername
-		}
-		if h.turnPassword != "" {
-			turnConfig["credential"] = h.turnPassword
+		if h.turnSecret != "" {
+			ttl := h.turnTTL
+			if ttl <= 0 {
+				ttl = 12 * time.Hour
+			}
+			userTag := fmt.Sprint(userID)
+			username, credential, err := turn.GenerateLongTermTURNRESTCredentials(h.turnSecret, userTag, ttl)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to generate TURN credentials")})
+				return
+			}
+			turnConfig["username"] = username
+			turnConfig["credential"] = credential
+			responseTTL = int64(ttl.Seconds())
+		} else {
+			if h.turnUsername != "" {
+				turnConfig["username"] = h.turnUsername
+			}
+			if h.turnPassword != "" {
+				turnConfig["credential"] = h.turnPassword
+			}
 		}
 		iceServers = append(iceServers, turnConfig)
 	}
 
-	c.JSON(http.StatusOK, gin.H{"iceServers": iceServers})
+	c.Header("Cache-Control", "no-store")
+	payload := gin.H{"iceServers": iceServers}
+	if responseTTL > 0 {
+		payload["ttl"] = responseTTL
+	}
+	c.JSON(http.StatusOK, payload)
 }
 
 // GetVAPIDKey returns the public VAPID key for push subscription

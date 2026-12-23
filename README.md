@@ -91,8 +91,10 @@ Payambar is configured using environment variables or a `.env` file located in y
 | `STUN_SERVERS` | `stun:stun.l.google.com:19302` | STUN server address for WebRTC NAT traversal |
 | `TURN_ENABLED` | `false` | Enable the embedded TURN relay server |
 | `TURN_SERVER` | *(empty)* | Custom external TURN server URL |
-| `TURN_USERNAME` | *(empty)* | TURN authentication username |
-| `TURN_PASSWORD` | *(empty)* | TURN authentication password |
+| `TURN_SECRET` | *(empty)* | Shared HMAC secret for ephemeral TURN REST credentials (recommended) |
+| `TURN_CREDENTIAL_TTL` | `12h` | Lifetime for ephemeral TURN REST credentials (e.g., `12h`, `24h`) |
+| `TURN_USERNAME` | *(empty)* | Static TURN username (legacy external TURN without `TURN_SECRET`) |
+| `TURN_PASSWORD` | *(empty)* | Static TURN password (also used as fallback TURN REST secret when `TURN_ENABLED=true`) |
 | `TURN_REALM` | `payambar.local` | Embedded TURN realm |
 | `TURN_LISTEN_PORT` | `3478` | Embedded TURN listen port (TCP and UDP) |
 | `TURN_RELAY_MIN_PORT` | `49152` | Embedded TURN relay port range start |

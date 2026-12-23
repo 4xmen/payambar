@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "github.com/joho/godotenv/autoload"
 )
@@ -30,6 +31,8 @@ type Config struct {
 	TurnRelayMaxPort   uint16
 	TurnUsername       string
 	TurnPassword       string
+	TurnSecret         string
+	TurnCredentialTTL  time.Duration
 	VAPIDPublicKey     string
 	VAPIDPrivateKey    string
 }
@@ -58,6 +61,8 @@ func Load() *Config {
 		TurnRelayMaxPort:   parseUint16(getEnv("TURN_RELAY_MAX_PORT", "49252"), 49252),
 		TurnUsername:       getEnv("TURN_USERNAME", ""),
 		TurnPassword:       getEnv("TURN_PASSWORD", ""),
+		TurnSecret:         getEnv("TURN_SECRET", ""),
+		TurnCredentialTTL:  parseDuration(getEnv("TURN_CREDENTIAL_TTL", "12h"), 12*time.Hour),
 		VAPIDPublicKey:     getEnv("VAPID_PUBLIC_KEY", ""),
 		VAPIDPrivateKey:    getEnv("VAPID_PRIVATE_KEY", ""),
 	}
@@ -96,6 +101,20 @@ func parseBool(s string) bool {
 func parseUint16(s string, fallback uint16) uint16 {
 	if val, err := strconv.ParseUint(s, 10, 16); err == nil {
 		return uint16(val)
+	}
+	return fallback
+}
+
+func parseDuration(s string, fallback time.Duration) time.Duration {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(trimmed); err == nil && d > 0 {
+		return d
+	}
+	if secs, err := strconv.ParseInt(trimmed, 10, 64); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
 	}
 	return fallback
 }

@@ -787,4 +787,86 @@ describe('useCall', () => {
     expect(replaceTrackMock).toHaveBeenCalledWith(restoredFront);
     expect(call.localStream.value?.getVideoTracks()).toEqual([restoredFront]);
   });
+
+  it('refreshes ephemeral TURN config before expiry and preserves existing config on error', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-23T10:00:00Z'));
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            iceServers: [
+              { urls: 'stun:stun.example.com:19302' },
+              { urls: 'turn:turn.example.com:3478', username: '100:1', credential: 'cred-1' },
+            ],
+            ttl: 120,
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            iceServers: [
+              { urls: 'stun:stun.example.com:19302' },
+              { urls: 'turn:turn.example.com:3478', username: '200:1', credential: 'cred-2' },
+            ],
+            ttl: 120,
+          }),
+        });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const audioTrack = new MockTrack('audio');
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia: vi.fn().mockImplementation(async () => new MockMediaStream([audioTrack])),
+          enumerateDevices: vi.fn().mockResolvedValue([]),
+        },
+      });
+
+      const call = useCall();
+      call.configureCallTransport({
+        sendWsMessage: vi.fn(),
+        getAuthToken: () => 'jwt-token',
+      });
+
+      await call.loadWebRTCConfig('jwt-token');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(call.iceServers.value[1]).toEqual({
+        urls: 'turn:turn.example.com:3478',
+        username: '100:1',
+        credential: 'cred-1',
+      });
+
+      vi.advanceTimersByTime(30_000);
+      await call.startCall({ receiverId: 21, username: 'ali', callType: 'audio' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      call.endCall({ isInitiator: false });
+
+      vi.advanceTimersByTime(31_000);
+      await call.startCall({ receiverId: 21, username: 'ali', callType: 'audio' });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(call.iceServers.value[1]).toEqual({
+        urls: 'turn:turn.example.com:3478',
+        username: '100:1',
+        credential: 'cred-1',
+      });
+      call.endCall({ isInitiator: false });
+
+      vi.advanceTimersByTime(60_000);
+      await call.startCall({ receiverId: 21, username: 'ali', callType: 'audio' });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(call.iceServers.value[1]).toEqual({
+        urls: 'turn:turn.example.com:3478',
+        username: '200:1',
+        credential: 'cred-2',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

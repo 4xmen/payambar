@@ -27,6 +27,8 @@ services:
       TURN_RELAY_MAX_PORT: "${TURN_RELAY_MAX_PORT:-49252}"
       TURN_USERNAME: "${TURN_USERNAME:-}"
       TURN_PASSWORD: "${TURN_PASSWORD:-}"
+      TURN_SECRET: "${TURN_SECRET:-}"
+      TURN_CREDENTIAL_TTL: "${TURN_CREDENTIAL_TTL:-12h}"
       # For WebRTC config API (optional explicit override)
       STUN_SERVERS: "${STUN_SERVERS:-stun:stun.l.google.com:19302}"
       TURN_SERVER: "${TURN_SERVER:-}"

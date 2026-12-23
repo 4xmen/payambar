@@ -5,7 +5,7 @@ import { formatRecordingDuration } from '../services/funcs';
 import {
   cleanupMediaSession,
   dismissCallNotification,
-  fetchWebRTCConfig,
+  fetchWebRTCConfigDetails,
   setupMediaSession,
 } from '../services/webrtc';
 import {
@@ -36,9 +36,11 @@ type SaveCallLog = (otherUserId: number, text: string) => void;
 type IsWsConnected = () => boolean;
 type GetAuthToken = () => string | null;
 
+const DEFAULT_ICE_REFRESH_MS = 6 * 60 * 60 * 1000;
 const iceServers = ref<RTCIceServer[]>([]);
 let iceConfigPromise: Promise<void> | null = null;
 let iceConfigLoaded = false;
+let iceConfigRefreshAt = 0;
 const localStream = shallowRef<MediaStream | null>(null);
 const remoteVideoStream = shallowRef<MediaStream | null>(null);
 const peerConnection = shallowRef<RTCPeerConnection | null>(null);
@@ -316,13 +318,23 @@ export function useCall() {
     if (options.getAuthToken) getAuthTokenFn = options.getAuthToken;
   }
 
+  function computeIceRefreshDelayMs(ttlSeconds?: number): number {
+    if (typeof ttlSeconds === 'number' && Number.isFinite(ttlSeconds) && ttlSeconds > 0) {
+      return Math.max(30_000, Math.floor(ttlSeconds * 1000 * 0.5));
+    }
+    return DEFAULT_ICE_REFRESH_MS;
+  }
+
   async function loadWebRTCConfig(token: string) {
     if (!token) return;
-    iceConfigPromise = fetchWebRTCConfig(API_URL, token)
-      .then((servers) => {
-        if (servers) {
-          iceServers.value = servers;
+    iceConfigPromise = fetchWebRTCConfigDetails(API_URL, token)
+      .then((result) => {
+        if (result) {
+          iceServers.value = result.iceServers;
           iceConfigLoaded = true;
+          iceConfigRefreshAt = Date.now() + computeIceRefreshDelayMs(result.ttlSeconds);
+        } else if (iceConfigLoaded) {
+          iceConfigRefreshAt = Date.now() + 60_000;
         }
       })
       .finally(() => {
@@ -335,7 +347,7 @@ export function useCall() {
     if (iceConfigPromise) {
       await iceConfigPromise;
     }
-    if (!iceConfigLoaded) {
+    if (!iceConfigLoaded || Date.now() >= iceConfigRefreshAt) {
       const token = getAuthTokenFn?.();
       if (token) {
         await loadWebRTCConfig(token);
