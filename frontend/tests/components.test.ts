@@ -324,6 +324,7 @@ describe('Component Unit Tests', () => {
       expect(missedWrapper.find('.call-log').classes()).toContain('is-missed');
       expect(missedWrapper.find('.call-log-label').text()).toBe('تماس ناموفق');
       expect(missedWrapper.find('.call-log-duration').exists()).toBe(false);
+      expect(missedWrapper.findAll('.call-log-icon svg line').length).toBe(1);
     });
 
     it('does not show message status for older messages when newer sent message has same status', () => {
@@ -1281,6 +1282,29 @@ describe('Component Unit Tests', () => {
       expect(items[0].find('.message-status').exists()).toBe(false);
       expect(items[1].find('.message-status').exists()).toBe(true);
       expect(items[2].find('.message-status').exists()).toBe(true);
+    });
+
+    it('does not group call history bubbles with adjacent text messages', () => {
+      const m1: Message = { id: 1, sender_id: 1, receiver_id: 2, content: 'زنگ میزنم', status: 'read', created_at: '2026-02-23T10:00:00Z' };
+      const m2: Message = { id: 2, sender_id: 1, receiver_id: 2, content: 'تماس صوتی (01:20)', status: 'read', created_at: '2026-02-23T10:01:00Z' };
+      const m3: Message = { id: 3, sender_id: 1, receiver_id: 2, content: 'تموم شد', status: 'read', created_at: '2026-02-23T10:02:00Z' };
+      const wrapper = mount(MessagesContainer, {
+        props: {
+          currentConversationId: 2,
+          loadingMessages: false,
+          loadingOlderMessages: false,
+          hasMore: false,
+          messages: [m1, m2, m3],
+          myUserId: 1,
+          pullToRefresh: { startY: 0, currentY: 0, pulling: false, refreshing: false, threshold: 70, ready: false },
+        },
+      });
+      const items = wrapper.findAllComponents(MessageItem);
+      expect(items[0].classes()).not.toContain('group-next');
+      expect(items[1].classes()).not.toContain('group-prev');
+      expect(items[1].classes()).not.toContain('group-next');
+      expect(items[2].classes()).not.toContain('group-prev');
+      expect(items[1].find('.message-footer').exists()).toBe(true);
     });
 
     it('uses eager loading while uploading and resets imageFailed when file_url changes', async () => {

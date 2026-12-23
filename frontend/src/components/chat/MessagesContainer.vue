@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { MenuAnchor, Message, PullToRefreshState } from '../../types';
 import MessageItem from './MessageItem.vue';
-import { dayKey, formatDayLabel } from '../../services/funcs';
+import { dayKey, formatDayLabel, parseCallLogMessage, parseTimestamp } from '../../services/funcs';
 
 const props = defineProps<{
   currentConversationId: number | null;
@@ -149,23 +149,70 @@ const messageById = computed(() => {
   return map;
 });
 
-const showStatusByIndex = computed<boolean[]>(() => {
+interface MessageRenderMeta {
+  showDaySeparator: boolean;
+  dayLabel: string;
+  groupedWithPrev: boolean;
+  groupedWithNext: boolean;
+  showStatus: boolean;
+}
+
+const messageRenderMeta = computed<MessageRenderMeta[]>(() => {
   const list = props.messages;
-  const myId = props.myUserId;
-  const out = new Array<boolean>(list.length);
-  if (myId == null) {
-    out.fill(false);
-    return out;
-  }
-  let nextMyStatus: string | undefined;
-  for (let i = list.length - 1; i >= 0; i--) {
+  const len = list.length;
+  const out = new Array<MessageRenderMeta>(len);
+  if (len === 0) return out;
+
+  const dayKeys = new Array<string>(len);
+  const timestamps = new Array<number>(len);
+  const isCallLogs = new Array<boolean>(len);
+  for (let i = 0; i < len; i++) {
     const m = list[i];
-    if (Number(m?.sender_id) === Number(myId)) {
-      out[i] = nextMyStatus === undefined ? true : nextMyStatus !== m.status;
-      nextMyStatus = m.status;
-    } else {
-      out[i] = false;
+    dayKeys[i] = dayKey(m?.created_at);
+    timestamps[i] = parseTimestamp(m?.created_at);
+    isCallLogs[i] = Boolean(!m?.file_url && parseCallLogMessage(m?.content));
+  }
+
+  const myId = props.myUserId;
+  let nextMyStatus: string | undefined;
+  const showStatuses = new Array<boolean>(len);
+  if (myId == null) {
+    showStatuses.fill(false);
+  } else {
+    for (let i = len - 1; i >= 0; i--) {
+      const m = list[i];
+      if (Number(m?.sender_id) === Number(myId)) {
+        showStatuses[i] = nextMyStatus === undefined ? true : nextMyStatus !== m.status;
+        nextMyStatus = m.status;
+      } else {
+        showStatuses[i] = false;
+      }
     }
+  }
+
+  const canGroup = (i: number, j: number): boolean => {
+    const a = list[i];
+    const b = list[j];
+    if (!a || !b) return false;
+    if (isCallLogs[i] || isCallLogs[j]) return false;
+    if (Number(a.sender_id) !== Number(b.sender_id)) return false;
+    if (!dayKeys[i] || dayKeys[i] !== dayKeys[j]) return false;
+    return Math.abs(timestamps[j] - timestamps[i]) < 5 * 60 * 1000;
+  };
+
+  for (let i = 0; i < len; i++) {
+    const showSep = Boolean(dayKeys[i]) && (i === 0 || dayKeys[i - 1] !== dayKeys[i]);
+    const groupedWithPrev = i > 0 && !showSep && canGroup(i - 1, i);
+    const nextShowsSep =
+      i + 1 < len && Boolean(dayKeys[i + 1]) && dayKeys[i] !== dayKeys[i + 1];
+    const groupedWithNext = i + 1 < len && !nextShowsSep && canGroup(i, i + 1);
+    out[i] = {
+      showDaySeparator: showSep,
+      dayLabel: showSep ? formatDayLabel(list[i].created_at) : '',
+      groupedWithPrev,
+      groupedWithNext,
+      showStatus: showStatuses[i],
+    };
   }
   return out;
 });
@@ -177,20 +224,6 @@ function isMenuOpenMessage(msg: Message): boolean {
     return Number(active.id) === Number(msg.id);
   }
   return Boolean(active.client_message_id && active.client_message_id === msg.client_message_id);
-}
-
-function showDaySeparator(index: number): boolean {
-  const cur = dayKey(props.messages[index]?.created_at);
-  if (!cur) return false;
-  return index === 0 || dayKey(props.messages[index - 1]?.created_at) !== cur;
-}
-
-function sameGroup(a: Message | undefined, b: Message | undefined): boolean {
-  if (!a || !b) return false;
-  if (Number(a.sender_id) !== Number(b.sender_id)) return false;
-  const da = dayKey(a.created_at);
-  return da === dayKey(b.created_at) &&
-    Math.abs(new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) < 5 * 60 * 1000;
 }
 
 function handleScroll(event: Event) {
@@ -264,8 +297,8 @@ defineExpose({
         v-for="(msg, index) in messages"
         :key="msg.client_message_id || msg.id || index"
       >
-      <div v-if="showDaySeparator(index)" class="day-separator" role="separator">
-        <span>{{ formatDayLabel(msg.created_at) }}</span>
+      <div v-if="messageRenderMeta[index]?.showDaySeparator" class="day-separator" role="separator">
+        <span>{{ messageRenderMeta[index].dayLabel }}</span>
       </div>
       <div
         v-if="firstUnreadMessageId && msg.id === firstUnreadMessageId"
@@ -283,9 +316,9 @@ defineExpose({
         :is-live="isLiveMessage(msg)"
         :is-menu-open="isMenuOpenMessage(msg)"
         :reply-target="msg.reply_to_id ? messageById.get(Number(msg.reply_to_id)) : undefined"
-        :show-status="showStatusByIndex[index]"
-        :grouped-with-prev="!showDaySeparator(index) && sameGroup(messages[index - 1], msg)"
-        :grouped-with-next="index + 1 < messages.length && !showDaySeparator(index + 1) && sameGroup(msg, messages[index + 1])"
+        :show-status="messageRenderMeta[index]?.showStatus"
+        :grouped-with-prev="messageRenderMeta[index]?.groupedWithPrev"
+        :grouped-with-next="messageRenderMeta[index]?.groupedWithNext"
         @open-menu="(anchor, m) => emit('open-message-menu', anchor, m)"
         @reply="(m) => emit('reply-message', m)"
         @preview-image="(url) => emit('preview-image', url)"

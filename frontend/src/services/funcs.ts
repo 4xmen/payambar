@@ -84,6 +84,30 @@ export function dayKey(value: string | null | undefined): string {
   return String(startOfDay(d));
 }
 
+let dayLabelFormatter: Intl.DateTimeFormat | null = null;
+let dayLabelWithYearFormatter: Intl.DateTimeFormat | null = null;
+
+function getDayLabelFormatter(includeYear: boolean): Intl.DateTimeFormat | null {
+  if (typeof Intl === 'undefined' || typeof Intl.DateTimeFormat !== 'function') return null;
+  if (includeYear) {
+    if (!dayLabelWithYearFormatter) {
+      dayLabelWithYearFormatter = new Intl.DateTimeFormat('fa-IR', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+    }
+    return dayLabelWithYearFormatter;
+  }
+  if (!dayLabelFormatter) {
+    dayLabelFormatter = new Intl.DateTimeFormat('fa-IR', {
+      day: 'numeric',
+      month: 'long',
+    });
+  }
+  return dayLabelFormatter;
+}
+
 /** Day separator label: امروز / دیروز / full Persian date. */
 export function formatDayLabel(value: string | null | undefined): string {
   if (!value) return '';
@@ -92,10 +116,10 @@ export function formatDayLabel(value: string | null | undefined): string {
   const diffDays = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000);
   if (diffDays === 0) return 'امروز';
   if (diffDays === 1) return 'دیروز';
-  const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' };
-  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  const includeYear = d.getFullYear() !== new Date().getFullYear();
   try {
-    return new Intl.DateTimeFormat('fa-IR', opts).format(d);
+    const formatter = getDayLabelFormatter(includeYear);
+    return formatter ? formatter.format(d) : d.toLocaleDateString();
   } catch {
     return d.toLocaleDateString();
   }

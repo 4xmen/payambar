@@ -172,13 +172,14 @@ function onBubbleClickCapture(event: MouseEvent) {
             :class="[`call-log--${callLog.kind}`, { 'is-missed': callLog.kind === 'missed' }]"
           >
             <span class="call-log-icon" aria-hidden="true">
-              <CallIcon :name="callLog.kind === 'video' ? 'video' : 'phone'" :size="18" />
+              <CallIcon
+                :name="callLog.kind === 'video' ? 'video' : callLog.kind === 'missed' ? 'hangup' : 'phone'"
+                :size="18"
+              />
             </span>
             <span class="call-log-info">
               <span class="call-log-label">{{ callLog.label }}</span>
-              <span v-if="formattedCallDuration" class="call-log-duration" dir="ltr">
-                {{ formattedCallDuration }}
-              </span>
+              <span v-if="formattedCallDuration" class="call-log-duration" dir="ltr">{{ formattedCallDuration }}</span>
             </span>
           </div>
           <template v-else>

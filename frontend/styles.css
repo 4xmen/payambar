@@ -1933,7 +1933,8 @@ dialog.modal[open] .confirm-modal-card {
     display: inline-flex;
     align-items: center;
     gap: 0.65rem;
-    min-width: 10.5rem;
+    min-width: min(10.5rem, 100%);
+    white-space: normal;
 }
 
 .call-log-icon {
@@ -1961,6 +1962,7 @@ dialog.modal[open] .confirm-modal-card {
 .call-log-info {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: 0.1rem;
     min-width: 0;
     line-height: 1.3;
@@ -1999,6 +2001,13 @@ dialog.modal[open] .confirm-modal-card {
 [data-theme="dark"] .message.received .call-log.is-missed .call-log-icon,
 [data-theme="dark"] .message.received .call-log.is-missed .call-log-label {
     color: #f87171;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .message.received .call-log.is-missed .call-log-icon,
+    :root:not([data-theme="light"]) .message.received .call-log.is-missed .call-log-label {
+        color: #f87171;
+    }
 }
 
 .message-bubble.media-bubble {
@@ -3835,10 +3844,6 @@ dialog.modal[open] .confirm-modal-card {
 
 .message.group-next {
     margin-bottom: 0.25rem;
-}
-
-.message.group-next .message-meta {
-    display: none;
 }
 
 .messages-skeleton {
