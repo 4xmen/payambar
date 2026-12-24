@@ -2,4 +2,4 @@
 set -e
 
 echo "Starting Payambar..."
-./payambar
+exec ./payambar

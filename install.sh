@@ -335,8 +335,10 @@ EOF
 }
 
 start_service() {
-  touch "${DATA_DIR}/payambar.db"
-  chown -R "${SERVICE_NAME}:${SERVICE_NAME}" "${DATA_DIR}" "${UPLOAD_DIR}"
+  if [ ! -f "${DATA_DIR}/payambar.db" ]; then
+    touch "${DATA_DIR}/payambar.db"
+    chown "${SERVICE_NAME}:${SERVICE_NAME}" "${DATA_DIR}/payambar.db"
+  fi
   systemctl enable "${SERVICE_NAME}"
   if systemctl is-active --quiet "${SERVICE_NAME}"; then
     systemctl restart "${SERVICE_NAME}"

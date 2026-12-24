@@ -1,60 +1,65 @@
-.PHONY: build build-frontend build-backend build-all clean run dev docker-build docker-run test fmt
+.PHONY: build build-frontend build-frontend-fast build-backend build-all clean clean-data run dev dev-vite docker-build docker-run test typecheck fmt
 
-# Build frontend to cmd/payambar/static/
-build-frontend:
-	@echo "Building frontend..."
-	mkdir -p cmd/payambar/static
-	rm -rf cmd/payambar/static/*
-	cd frontend && npm run build
-	cp -R frontend/dist/* cmd/payambar/static/
-	# Inject build hash into sw.js so browsers detect frontend changes
-	$(eval BUILD_HASH := $(shell find frontend/dist -type f -exec shasum -a 256 {} + | shasum -a 256 | cut -c1-12))
-	sed -i.bak "s/__BUILD_HASH__/$(BUILD_HASH)/g" cmd/payambar/static/sw.js cmd/payambar/static/index.html 2>/dev/null || true
-	rm -f cmd/payambar/static/*.bak
-	cd cmd/payambar/static && node -e 'const fs=require("fs");const files=fs.existsSync("assets")?fs.readdirSync("assets").map(f=>"/assets/"+f):[];const sw=fs.readFileSync("sw.js","utf8").replace("/*__PRECACHE_ASSETS__*/",files.map(f=>JSON.stringify(f)).join(", "));fs.writeFileSync("sw.js",sw);'
-	@echo "Frontend built in cmd/payambar/static/ (hash: $(BUILD_HASH))"
-
-# Version defaults to 'dev'; override with: make build-backend VERSION=v1.2.0
 VERSION ?= dev
+FRONTEND_SRCS := $(shell find frontend -maxdepth 4 -not -path 'frontend/node_modules*' -not -path 'frontend/dist*' -not -path 'frontend/tests*' -not -name '.DS_Store' -type f 2>/dev/null)
+TYPECHECK_STAMP := frontend/node_modules/.cache/vue-tsc.stamp
 
-# Build backend with embedded frontend (current OS)
-build-backend: build-frontend
-	@echo "Building backend (version: $(VERSION))..."
-	mkdir -p bin
-	go build -ldflags "-X main.Version=$(VERSION)" -tags=nomsgpack -o bin/payambar ./cmd/payambar
-
-
-# Build all (current OS only)
-build-all: build-backend
-	@echo "Build complete: bin/payambar"
-
-
-# Run locally
-run: build-backend
-	DATABASE_PATH=/tmp/payambar.db bin/payambar
-
-# Dev (with frontend assets copied)
-dev: build-frontend
-	DATABASE_PATH=./data/payambar.db \
+DEV_ENV := DATABASE_PATH=./data/payambar.db \
 	TURN_ENABLED=true \
 	TURN_USERNAME=payambar-dev \
 	TURN_PASSWORD=payambar-dev-secret \
 	STUN_SERVERS=stun:stun.l.google.com:19302 \
 	VAPID_PUBLIC_KEY=BK-m223f6sYwqN2cgyv7e5HSLMlXqEUyPuPUz4LVwlqVsjWQVLe7d_Gi9LVVtzb37yv1pPv9kbqiRFheGlcCOnk \
-	VAPID_PRIVATE_KEY=xDf-gMEdudmVDlRDY5B5u9p6u2Yte_r78_sjm0BOdoY \
-	go run ./cmd/payambar
+	VAPID_PRIVATE_KEY=xDf-gMEdudmVDlRDY5B5u9p6u2Yte_r78_sjm0BOdoY
 
-# Clean
-clean:
-	rm -rf bin/
+$(TYPECHECK_STAMP): $(FRONTEND_SRCS) frontend/tsconfig.json
+	@echo "Typechecking frontend..."
+	cd frontend && ([ -d node_modules ] || npm ci) && ./node_modules/.bin/vue-tsc --noEmit
+	@mkdir -p $(dir $@)
+	@touch $@
+
+build-frontend-fast:
+	@echo "Building frontend..."
+	cd frontend && ([ -d node_modules ] || npm ci) && ./node_modules/.bin/vite build
 	rm -rf cmd/payambar/static
+	cp -R frontend/dist cmd/payambar/static
+	@node -e 'const fs=require("fs"),path=require("path"),crypto=require("crypto");const root="cmd/payambar/static";const walk=(d)=>fs.readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name)).flatMap((e)=>{const p=path.join(d,e.name);return e.isDirectory()?walk(p):[p];});const h=crypto.createHash("sha256");for(const f of walk(root)){h.update(f);h.update(fs.readFileSync(f));}const buildHash=h.digest("hex").slice(0,12);const assetsDir=path.join(root,"assets");const assets=fs.existsSync(assetsDir)?fs.readdirSync(assetsDir).sort().map((f)=>"/assets/"+f):[];const swPath=path.join(root,"sw.js");let sw=fs.readFileSync(swPath,"utf8");sw=sw.replace(/__BUILD_HASH__/g,buildHash).replace("/*__PRECACHE_ASSETS__*/",assets.map((f)=>JSON.stringify(f)).join(", "));fs.writeFileSync(swPath,sw);console.log("Frontend built in cmd/payambar/static/ (hash: "+buildHash+")");'
+
+typecheck: $(TYPECHECK_STAMP)
+
+build-frontend: $(TYPECHECK_STAMP) build-frontend-fast
+
+build-backend: build-frontend
+	@echo "Building backend (version: $(VERSION))..."
+	mkdir -p bin
+	go build -ldflags "-X main.Version=$(VERSION)" -tags=nomsgpack -o bin/payambar ./cmd/payambar
+
+build-all: build-backend
+	@echo "Build complete: bin/payambar"
+
+run: build-backend
+	DATABASE_PATH=/tmp/payambar.db bin/payambar
+
+dev: build-frontend-fast
+	$(DEV_ENV) go run -tags=nomsgpack ./cmd/payambar
+
+dev-vite: build-frontend-fast
+	@$(DEV_ENV) go run -tags=nomsgpack ./cmd/payambar & \
+	go_pid=$$!; \
+	(cd frontend && npm run dev) & \
+	vite_pid=$$!; \
+	trap 'kill $$go_pid $$vite_pid 2>/dev/null || true' INT TERM EXIT; \
+	wait
+
+clean:
+	rm -rf bin/ cmd/payambar/static frontend/dist $(TYPECHECK_STAMP)
+
+clean-data:
 	rm -rf data/
 
-# Docker build
 docker-build:
 	docker build -t payambar:latest .
 
-# Docker run
 docker-run:
 	docker run -p 8080:8080 \
 		-e DATABASE_PATH=/data/payambar.db \
@@ -62,17 +67,14 @@ docker-run:
 		-v payambar_data:/data \
 		payambar:latest
 
-# Run all tests
 test:
 	@echo "Running Go tests..."
-	go test -v -race -coverprofile=coverage.out ./...
+	go test -race -coverprofile=coverage.out ./...
 	@echo "Coverage report:"
 	go tool cover -func=coverage.out
 	@echo "Running frontend tests..."
-	cd frontend && npm ci && npm test
+	cd frontend && ([ -d node_modules ] || npm ci) && npm test
 
-
-# Format code
 fmt:
 	@echo "Formatting code..."
 	gofmt -w -s .

@@ -2,14 +2,21 @@
 FROM golang:1.25-alpine AS builder
 
 WORKDIR /app
+
+RUN apk add --no-cache make build-base sqlite-dev nodejs npm
+
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN cd frontend && npm ci
+
+COPY go.mod go.sum ./
+RUN go mod download
+
 COPY . .
 
-# Build frontend once with the pinned toolchain, then let make copy/hash it
-ARG VERSION=dev
-RUN apk add --no-cache make build-base sqlite-dev nodejs npm && cd frontend && npm ci && cd .. && make build-frontend
+RUN make build-frontend
 
-# Build backend with embedded frontend
-RUN CGO_ENABLED=1 GOOS=linux go build -a -installsuffix cgo -ldflags "-X main.Version=${VERSION}" -tags=nomsgpack -o bin/payambar ./cmd/payambar
+ARG VERSION=dev
+RUN CGO_ENABLED=1 GOOS=linux go build -ldflags "-X main.Version=${VERSION}" -tags=nomsgpack -o bin/payambar ./cmd/payambar
 
 # Final stage
 FROM alpine:latest
