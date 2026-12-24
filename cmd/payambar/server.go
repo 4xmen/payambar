@@ -151,6 +151,21 @@ func RunServer(cfg *config.Config) error {
 		api.GET("/version", func(c *gin.Context) {
 			c.JSON(200, gin.H{"version": Version, "max_upload_size": cfg.MaxUploadSize})
 		})
+
+		api.POST("/calls/decline", func(c *gin.Context) {
+			var req struct {
+				Token string `json:"token" binding:"required"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": __("invalid request")})
+				return
+			}
+			if !hub.DeclineCallByToken(req.Token) {
+				c.JSON(http.StatusNotFound, gin.H{"error": __("not found")})
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"status": "declined"})
+		})
 	}
 
 	// Protected endpoints

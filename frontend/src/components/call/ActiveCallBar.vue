@@ -5,16 +5,23 @@ import type { CallConnectionState, ConnectionQualityLevel } from '../../composab
 import CallIcon from './CallIcon.vue';
 import SignalBars from './SignalBars.vue';
 
-const props = defineProps<{
-  activeCall: ActiveCall;
-  callDuration: string;
-  connectionState?: CallConnectionState;
-  connectionQuality?: ConnectionQualityLevel;
-  chatListOpen: boolean;
-  currentConversationId: number | null;
-  isMuted?: boolean;
-  isSpeaking?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    activeCall: ActiveCall;
+    callDuration: string;
+    connectionState?: CallConnectionState;
+    connectionQuality?: ConnectionQualityLevel;
+    chatListOpen: boolean;
+    currentConversationId: number | null;
+    isMuted?: boolean;
+    remoteMuted?: boolean;
+    isSpeaking?: boolean;
+    remoteSpeaking?: boolean;
+  }>(),
+  {
+    remoteSpeaking: undefined,
+  }
+);
 
 const emit = defineEmits<{
   (e: 'return-to-chat'): void;
@@ -42,12 +49,34 @@ const avatarInitial = computed(() => {
 const peerName = computed(() => {
   return props.activeCall.displayName || props.activeCall.username;
 });
+
+const isInPeerChat = computed(() => {
+  return !props.chatListOpen && Number(props.currentConversationId) === Number(props.activeCall.user_id);
+});
+
+const peerSpeaking = computed(() => {
+  if (props.remoteMuted) return false;
+  if (props.remoteSpeaking !== undefined) return props.remoteSpeaking;
+  return Boolean(props.isSpeaking);
+});
+
+function onBarClick() {
+  if (isInPeerChat.value) {
+    if (props.activeCall.callType === 'video') {
+      emit('expand-video');
+    } else {
+      emit('expand-voice');
+    }
+    return;
+  }
+  emit('return-to-chat');
+}
 </script>
 
 <template>
-  <div class="active-call-bar" role="status" @click="emit('return-to-chat')">
+  <div class="active-call-bar" role="status" @click="onBarClick">
     <div class="active-call-info">
-      <span class="active-call-avatar" :class="{ 'is-speaking': isSpeaking }" aria-hidden="true">
+      <span class="active-call-avatar" :class="{ 'is-speaking': peerSpeaking }" aria-hidden="true">
         <img
           v-if="activeCall.avatar_url"
           :src="activeCall.avatar_url"
@@ -68,6 +97,9 @@ const peerName = computed(() => {
             :class="{ 'is-reconnecting': connectionState === 'reconnecting' }"
           >
             {{ statusBadgeText }}
+          </span>
+          <span v-if="remoteMuted" class="call-remote-muted-pill" title="مخاطب بی‌صدا است">
+            <CallIcon name="mic-off" :size="11" />
           </span>
           <SignalBars
             v-if="showSignalBars"
@@ -112,7 +144,7 @@ const peerName = computed(() => {
         <button
           type="button"
           class="btn-return-call"
-          v-if="chatListOpen || Number(currentConversationId) !== Number(activeCall.user_id)"
+          v-if="!isInPeerChat"
           @click.stop="emit('return-to-chat')"
         >
           بازگشت به گفتگو
@@ -130,5 +162,17 @@ const peerName = computed(() => {
 .call-timer-badge.is-reconnecting {
   background: rgba(239, 68, 68, 0.28);
   color: #fecaca;
+}
+
+.call-remote-muted-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.24);
+  color: #fecaca;
+  flex-shrink: 0;
 }
 </style>

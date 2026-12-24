@@ -440,6 +440,31 @@ describe('Component Unit Tests', () => {
       expect(expandBtn.exists()).toBe(true);
       await expandBtn.trigger('click');
       expect(wrapper.emitted('expand-video')).toBeTruthy();
+
+      await wrapper.trigger('click');
+      expect(wrapper.emitted('expand-video')?.length).toBe(2);
+    });
+
+    it('uses remoteSpeaking for peer avatar and renders remoteMuted indicator', () => {
+      const wrapper = mount(ActiveCallBar, {
+        props: {
+          activeCall: {
+            user_id: 10,
+            username: 'reza',
+            displayName: 'رضا',
+            callType: 'audio',
+          },
+          callDuration: '01:05',
+          chatListOpen: false,
+          currentConversationId: 10,
+          isSpeaking: true,
+          remoteSpeaking: false,
+          remoteMuted: true,
+        },
+      });
+
+      expect(wrapper.find('.active-call-avatar').classes()).not.toContain('is-speaking');
+      expect(wrapper.find('.call-remote-muted-pill').exists()).toBe(true);
     });
 
     it('prioritizes reconnecting status and shows signal bars even when callDuration is set', () => {
@@ -468,7 +493,7 @@ describe('Component Unit Tests', () => {
   });
 
   describe('IncomingCallModal.vue', () => {
-    it('shows video call label when callType is video', () => {
+    it('shows video call label and audio-only accept button when callType is video', async () => {
       const wrapper = mount(IncomingCallModal, {
         props: {
           incomingCall: {
@@ -481,6 +506,10 @@ describe('Component Unit Tests', () => {
       });
 
       expect(wrapper.text()).toContain('تماس تصویری ورودی...');
+      const audioBtn = wrapper.find('.btn-accept-audio');
+      expect(audioBtn.exists()).toBe(true);
+      await audioBtn.trigger('click');
+      expect(wrapper.emitted('accept-audio')).toBeTruthy();
     });
   });
 
@@ -529,6 +558,35 @@ describe('Component Unit Tests', () => {
       expect(wrapper.emitted('toggle-camera')).toBeTruthy();
       expect(wrapper.emitted('switch-camera')).toBeTruthy();
       expect(wrapper.emitted('hangup')).toBeTruthy();
+    });
+
+    it('toggles video fit mode, shows remote muted badge, and renders audio unlock banner', async () => {
+      const wrapper = mount(VideoCallOverlay, {
+        props: {
+          activeCall: {
+            user_id: 10,
+            username: 'reza',
+            displayName: 'رضا',
+            callType: 'video',
+          },
+          localStream: null,
+          remoteVideoStream: null,
+          callDuration: '00:42',
+          connectionState: 'connected',
+          remoteMuted: true,
+          audioPlaybackBlocked: true,
+        },
+      });
+
+      expect(wrapper.find('.video-remote-muted-pill').exists()).toBe(true);
+      const unlockBtn = wrapper.find('.video-audio-unlock-banner');
+      expect(unlockBtn.exists()).toBe(true);
+      await unlockBtn.trigger('click');
+      expect(wrapper.emitted('retry-audio')).toBeTruthy();
+
+      expect(wrapper.find('.remote-video-el').classes()).not.toContain('is-contain');
+      await wrapper.find('.video-fit-btn').trigger('click');
+      expect(wrapper.find('.remote-video-el').classes()).toContain('is-contain');
     });
   });
 

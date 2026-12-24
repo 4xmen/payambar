@@ -57,6 +57,7 @@ type payload struct {
 	CallerID       int    `json:"caller_id,omitempty"`
 	CallerUsername string `json:"caller_username,omitempty"`
 	CallType       string `json:"call_type,omitempty"`
+	DeclineToken   string `json:"decline_token,omitempty"`
 	SenderID       int    `json:"sender_id,omitempty"`
 	SenderUsername string `json:"sender_username,omitempty"`
 }
@@ -104,6 +105,10 @@ func (n *Notifier) SendNewMessageNotification(receiverID, senderID int, senderUs
 
 // SendIncomingCallNotification sends an urgent push notification for an incoming call.
 func (n *Notifier) SendIncomingCallNotification(receiverID int, callerUsername string, callerID int, callType string) {
+	n.SendIncomingCallNotificationWithDecline(receiverID, callerUsername, callerID, callType, "")
+}
+
+func (n *Notifier) SendIncomingCallNotificationWithDecline(receiverID int, callerUsername string, callerID int, callType, declineToken string) {
 	title := "📞 تماس صوتی ورودی"
 	body := "تماس صوتی از طرف " + callerUsername
 	if callType == "video" {
@@ -117,6 +122,7 @@ func (n *Notifier) SendIncomingCallNotification(receiverID int, callerUsername s
 		CallerUsername: callerUsername,
 		CallerID:       callerID,
 		CallType:       callType,
+		DeclineToken:   declineToken,
 		URL:            fmt.Sprintf("/?call_from=%d&call_type=%s", callerID, callType),
 	}, 45, webpush.UrgencyHigh)
 }

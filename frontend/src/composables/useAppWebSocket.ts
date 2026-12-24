@@ -11,7 +11,7 @@ import { useMessages } from './useMessages';
 import { useCall } from './useCall';
 import { useE2EE } from './useE2EE';
 import { useToast } from './useToast';
-import { playBusyTone } from '../services/sound';
+import { dispatchCallSignalingEvent, isCallSignalingType } from '../services/callSignaling';
 
 export interface AppWebSocketOptions {
   onIncomingMessageScroll?: () => void;
@@ -287,84 +287,38 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
   }
 
   async function handleWebSocketMessage(data: any) {
-    if (data.type === 'call_offer') {
-      if (call.activeCall.value || call.incomingCall.value || call.outgoingCall.value) {
-        sendWsJson({
-          type: 'call_reject',
-          receiver_id: Number(data.sender_id),
-          payload: { reason: 'busy' },
-        });
-        return;
-      }
-      const found = findByUserId(convs.conversations.value, data.sender_id);
-      const sender = found || {
-        id: 0,
-        username: 'کاربر',
-        user_id: data.sender_id,
-        display_name: '',
-        avatar_url: null,
-      };
-
-      call.setIncomingCall({
-        sender_id: Number(data.sender_id),
-        username: sender.username,
-        displayName: sender.display_name,
-        avatar_url: sender.avatar_url,
-        offer: data.payload.offer,
-        callType: data.payload?.call_type === 'video' ? 'video' : 'audio',
+    if (isCallSignalingType(data?.type)) {
+      await dispatchCallSignalingEvent(data, {
+        myUserId: Number(auth.userId.value || 0),
+        conversations: convs.conversations.value,
+        activeCallUserId: call.activeCall.value ? Number(call.activeCall.value.user_id) : null,
+        incomingCall: call.incomingCall.value,
+        outgoingCall: call.outgoingCall.value,
+        pendingAutoAnswer: call.pendingAutoAnswer.value,
+        sendWsJson,
+        showToast: toast.showToast,
+        onSaveCallLog: options?.onSaveCallLog,
+        actions: {
+          clearPendingAutoAnswer: () => {
+            call.pendingAutoAnswer.value = false;
+          },
+          cancelOutgoingForGlare: call.cancelOutgoingForGlare,
+          setIncomingCall: call.setIncomingCall,
+          acceptCall: () => {
+            void call.acceptCall();
+          },
+          handleCallRinging: call.handleCallRinging,
+          handleCallAnswer: call.handleCallAnswer,
+          handleRemoteMediaState: call.handleRemoteMediaState,
+          handleRenegotiate: call.handleRenegotiate,
+          handleIncomingIceCandidate: call.handleIncomingIceCandidate,
+          endCall: call.endCall,
+          handleRemoteHangup: call.handleRemoteHangup,
+        },
       });
-
-      sendWsJson({
-        type: 'call_ringing',
-        receiver_id: Number(data.sender_id),
-      });
-
-      if (call.pendingAutoAnswer.value) {
-        call.pendingAutoAnswer.value = false;
-        nextTick(() => {
-          call.acceptCall();
-        });
-      }
-    } else if (data.type === 'call_ringing') {
-      if (
-        call.outgoingCall.value &&
-        Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id)
-      ) {
-        call.handleCallRinging();
-      }
-    } else if (data.type === 'call_answer') {
-      if (
-        call.outgoingCall.value &&
-        Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id)
-      ) {
-        await call.handleCallAnswer(data.payload.answer);
-      }
-    } else if (data.type === 'call_media_state') {
-      call.handleRemoteMediaState(Number(data.sender_id), data.payload);
-    } else if (data.type === 'call_renegotiate') {
-      await call.handleRenegotiate(Number(data.sender_id), data.payload);
-    } else if (data.type === 'ice_candidate') {
-      await call.handleIncomingIceCandidate(Number(data.sender_id), data.payload?.candidate);
-    } else if (data.type === 'call_reject') {
-      if (
-        call.outgoingCall.value &&
-        Number(call.outgoingCall.value.receiver_id) === Number(data.sender_id)
-      ) {
-        const reason = data.payload?.reason;
-        call.endCall({ isInitiator: false });
-        if (reason === 'busy') {
-          playBusyTone();
-          toast.showToast('کاربر در حال مکالمه است');
-        } else if (reason === 'timeout') {
-          toast.showToast('پاسخی دریافت نشد');
-          options?.onSaveCallLog?.(Number(data.sender_id), 'تماس ناموفق');
-        } else {
-          toast.showToast('تماس رد شد');
-        }
-      }
-    } else if (data.type === 'call_hangup') {
-      call.handleRemoteHangup(Number(data.sender_id));
-    } else if (data.type === 'message') {
+      return;
+    }
+    if (data.type === 'message') {
       const normalizedMessage = await e2ee.maybeDecryptMessage(
         auth.token.value || '',
         auth.userId.value || 0,

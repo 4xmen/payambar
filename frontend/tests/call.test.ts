@@ -234,7 +234,11 @@ describe('useCall', () => {
 
     expect(getUserMedia).toHaveBeenCalledWith(
       expect.objectContaining({
-        audio: true,
+        audio: expect.objectContaining({
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        }),
         video: expect.objectContaining({ facingMode: 'user' }),
       })
     );
@@ -243,7 +247,7 @@ describe('useCall', () => {
       expect.objectContaining({
         type: 'call_offer',
         receiver_id: 42,
-        payload: expect.objectContaining({ call_type: 'video' }),
+        payload: expect.objectContaining({ call_type: 'video', call_id: expect.any(String) }),
       })
     );
   });
@@ -316,7 +320,7 @@ describe('useCall', () => {
     expect(sendWs).toHaveBeenCalledWith({
       type: 'call_media_state',
       receiver_id: 12,
-      payload: { cameraOff: true },
+      payload: expect.objectContaining({ cameraOff: true, muted: false }),
     });
 
     call.toggleCamera();
@@ -366,7 +370,7 @@ describe('useCall', () => {
     expect(sendWs).toHaveBeenCalledWith({
       type: 'call_media_state',
       receiver_id: 99,
-      payload: { cameraOff: true },
+      payload: expect.objectContaining({ cameraOff: true, muted: false }),
     });
   });
 
@@ -407,6 +411,8 @@ describe('useCall', () => {
         ])
       );
       await vi.advanceTimersByTimeAsync(2000);
+      expect(call.connectionQuality.value).toBe(2);
+      await vi.advanceTimersByTimeAsync(2000);
       expect(call.connectionQuality.value).toBe(1);
     } finally {
       vi.useRealTimers();
@@ -446,7 +452,10 @@ describe('useCall', () => {
       expect(sendWs).toHaveBeenCalledWith({
         type: 'call_renegotiate',
         receiver_id: 21,
-        payload: { description: { type: 'offer', sdp: 'mock-offer' } },
+        payload: expect.objectContaining({
+          description: { type: 'offer', sdp: 'mock-offer' },
+          call_id: expect.any(String),
+        }),
       });
 
       await call.handleRenegotiate(21, {
@@ -504,7 +513,10 @@ describe('useCall', () => {
       expect(sendWs).toHaveBeenCalledWith({
         type: 'call_renegotiate',
         receiver_id: 33,
-        payload: { description: { type: 'offer', sdp: 'mock-offer' } },
+        payload: expect.objectContaining({
+          description: { type: 'offer', sdp: 'mock-offer' },
+          call_id: expect.any(String),
+        }),
       });
 
       await vi.advanceTimersByTimeAsync(20000);
@@ -865,6 +877,87 @@ describe('useCall', () => {
         username: '200:1',
         credential: 'cred-2',
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('supports audio-only answer on incoming video call and syncs mute state', async () => {
+    const audioTrack = new MockTrack('audio');
+    const getUserMedia = vi.fn().mockResolvedValue(new MockMediaStream([audioTrack]));
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]) },
+    });
+
+    const call = useCall();
+    const sendWs = vi.fn();
+    call.configureCallTransport({ sendWsMessage: sendWs });
+
+    call.setIncomingCall({
+      sender_id: 88,
+      username: 'nima',
+      offer: { type: 'offer', sdp: 'sdp' },
+      callType: 'video',
+      callId: 'call-audio-only-1',
+    });
+
+    await call.acceptCall({ audioOnly: true });
+
+    expect(getUserMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ video: false })
+    );
+    expect(call.isCameraOff.value).toBe(true);
+    expect(sendWs).toHaveBeenCalledWith({
+      type: 'call_media_state',
+      receiver_id: 88,
+      payload: expect.objectContaining({ cameraOff: true, muted: false, call_id: 'call-audio-only-1' }),
+    });
+
+    call.toggleMute();
+    expect(call.isMuted.value).toBe(true);
+    expect(sendWs).toHaveBeenLastCalledWith({
+      type: 'call_media_state',
+      receiver_id: 88,
+      payload: expect.objectContaining({ muted: true, call_id: 'call-audio-only-1' }),
+    });
+
+    call.handleRemoteMediaState(88, { muted: true, call_id: 'call-audio-only-1' });
+    expect(call.remoteMuted.value).toBe(true);
+  });
+
+  it('ignores hangup from stale call_id and retries ICE restart while disconnected', async () => {
+    vi.useFakeTimers();
+    try {
+      const audioTrack = new MockTrack('audio');
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia: vi.fn().mockResolvedValue(new MockMediaStream([audioTrack])),
+          enumerateDevices: vi.fn().mockResolvedValue([]),
+        },
+      });
+
+      const call = useCall();
+      const sendWs = vi.fn();
+      call.configureCallTransport({ sendWsMessage: sendWs, isWsConnected: () => true });
+
+      await call.startCall({ receiverId: 61, username: 'amir', callType: 'audio' });
+      await call.handleCallAnswer({ type: 'answer', sdp: 'ans' });
+
+      call.handleRemoteHangup(61, 'old-call-id');
+      expect(call.activeCall.value).not.toBeNull();
+
+      lastPeerConnection.connectionState = 'connected';
+      lastPeerConnection.onconnectionstatechange();
+
+      sendWs.mockClear();
+      lastPeerConnection.connectionState = 'disconnected';
+      lastPeerConnection.onconnectionstatechange();
+
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(lastPeerConnection.restartIce).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(lastPeerConnection.restartIce).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

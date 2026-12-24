@@ -126,6 +126,7 @@ export interface IncomingCall {
   avatar_url?: string | null;
   offer?: RTCSessionDescriptionInit | null;
   callType: CallMediaType;
+  callId?: string;
 }
 
 export interface OutgoingCall {
@@ -135,6 +136,7 @@ export interface OutgoingCall {
   avatarUrl?: string | null;
   status: 'calling' | 'ringing';
   callType: CallMediaType;
+  callId?: string;
 }
 
 export interface ActiveCall {
@@ -143,6 +145,7 @@ export interface ActiveCall {
   displayName?: string;
   avatar_url?: string | null;
   callType: CallMediaType;
+  callId?: string;
 }
 
 export interface WebRTCConfig {

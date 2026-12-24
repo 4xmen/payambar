@@ -94,6 +94,7 @@ const { isOffline, markOnline, checkConnectivity } = useNetworkStatus({
   },
   onVisible: () => {
     void resumeSession({ verify: true });
+    call.handleNetworkResume();
   },
 });
 
@@ -134,8 +135,10 @@ const {
   messageContextMenu,
   pullToRefresh,
 } = msgs;
-const { activeCall, incomingCall } = call;
+const { activeCall, incomingCall, hasCallSession } = call;
 const { wsConnected, wsReconnectAttempts, wsMaxReconnectAttempts, typingUsers } = ws;
+
+const callDisabled = computed<boolean>(() => isOffline.value || !wsConnected.value || hasCallSession.value);
 
 const appVersion = ref<string>('');
 const isProfileModalOpen = ref<boolean>(false);
@@ -170,6 +173,11 @@ const nav = useAppNavigation({
   onLeaveConversation: leaveCurrentConversation,
   onCloseMenus: closeAllContextMenus,
   onAutoAnswer: handleAutoAnswer,
+  onDeclineCall: (callerId) => {
+    if (incomingCall.value && (!callerId || Number(incomingCall.value.sender_id) === callerId)) {
+      call.rejectCall();
+    }
+  },
   onSharedText: (sharedText) => {
     if (currentConversationId.value) {
       messageText.value = messageText.value.trim()
@@ -862,11 +870,18 @@ function onLogout() {
 }
 
 // Lifecycle Hooks
+function onPageHide() {
+  if (call.activeCall.value || call.outgoingCall.value) {
+    call.endCall({ isInitiator: true });
+  }
+}
+
 onMounted(async () => {
   setUnauthorizedHandler(onLogout);
   window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
   window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
   window.addEventListener('popstate', handlePopState);
+  window.addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onVisibilityChange);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
@@ -883,6 +898,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   setUnauthorizedHandler(null);
   window.removeEventListener('popstate', handlePopState);
+  window.removeEventListener('pagehide', onPageHide);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
@@ -976,6 +992,7 @@ onBeforeUnmount(() => {
           :uploading-file="uploadingFile"
           :sending-voice="sendingVoice"
           :is-typing="Boolean(currentConversationId && typingUsers[currentConversationId])"
+          :call-disabled="callDisabled"
           :first-unread-message-id="firstUnreadMessageId"
           @back="onBackFromChat"
           @start-call="onStartCall('audio')"

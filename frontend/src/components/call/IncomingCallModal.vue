@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
 import type { IncomingCall } from '../../types';
 import CallIcon from './CallIcon.vue';
 
@@ -9,14 +8,9 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'accept'): void;
+  (e: 'accept-audio'): void;
   (e: 'reject'): void;
 }>();
-
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('reject');
-}
-onMounted(() => window.addEventListener('keydown', onKey));
-onUnmounted(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
@@ -75,6 +69,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           </span>
           <span class="call-action-label">پاسخ</span>
         </button>
+
+        <button
+          v-if="incomingCall.callType === 'video'"
+          type="button"
+          class="call-action-btn btn-accept-audio"
+          aria-label="پاسخ فقط با صدا"
+          @click="emit('accept-audio')"
+        >
+          <span class="call-action-icon">
+            <CallIcon name="phone" :size="22" />
+          </span>
+          <span class="call-action-label">فقط صدا</span>
+        </button>
+
         <button
           type="button"
           class="call-action-btn btn-decline"

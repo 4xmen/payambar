@@ -29,17 +29,21 @@ const {
   isMuted,
   isCameraOff,
   remoteCameraOff,
+  remoteMuted,
   facingMode,
   hasMultipleCameras,
   isSpeaking,
   micLevel,
+  remoteSpeaking,
+  remoteAudioLevel,
+  audioPlaybackBlocked,
 } = call;
 
 const isVideoMinimized = ref(false);
 const isAudioMinimized = ref(false);
 
 watch(
-  () => activeCall.value,
+  () => activeCall.value?.callId ?? activeCall.value?.user_id ?? null,
   () => {
     isVideoMinimized.value = false;
     isAudioMinimized.value = false;
@@ -62,6 +66,8 @@ watch(
         :is-muted="isMuted"
         :is-camera-off="isCameraOff"
         :remote-camera-off="remoteCameraOff"
+        :remote-muted="remoteMuted"
+        :audio-playback-blocked="audioPlaybackBlocked"
         :facing-mode="facingMode"
         :has-multiple-cameras="hasMultipleCameras"
         @minimize="isVideoMinimized = true"
@@ -69,6 +75,7 @@ watch(
         @toggle-mute="call.toggleMute"
         @toggle-camera="call.toggleCamera"
         @switch-camera="call.switchCamera"
+        @retry-audio="call.retryAudioPlayback"
       />
       <VoiceCallOverlay
         v-else-if="activeCall.callType === 'audio' && !isAudioMinimized"
@@ -78,11 +85,16 @@ watch(
         :connection-state="callConnectionState"
         :connection-quality="connectionQuality"
         :is-muted="isMuted"
+        :remote-muted="remoteMuted"
         :is-speaking="isSpeaking"
         :mic-level="micLevel"
+        :remote-speaking="remoteSpeaking"
+        :remote-audio-level="remoteAudioLevel"
+        :audio-playback-blocked="audioPlaybackBlocked"
         @minimize="isAudioMinimized = true"
         @hangup="call.endCall({ isInitiator: true })"
         @toggle-mute="call.toggleMute"
+        @retry-audio="call.retryAudioPlayback"
       />
     </transition>
 
@@ -99,7 +111,9 @@ watch(
         :chat-list-open="chatListOpen"
         :current-conversation-id="currentConversationId"
         :is-muted="isMuted"
+        :remote-muted="remoteMuted"
         :is-speaking="isSpeaking"
+        :remote-speaking="remoteSpeaking"
         @return-to-chat="emit('return-to-chat')"
         @expand-video="isVideoMinimized = false"
         @expand-voice="isAudioMinimized = false"
@@ -113,7 +127,8 @@ watch(
     <IncomingCallModal
       v-if="incomingCall"
       :incoming-call="incomingCall"
-      @accept="call.acceptCall"
+      @accept="call.acceptCall()"
+      @accept-audio="call.acceptCall({ audioOnly: true })"
       @reject="call.rejectCall"
     />
   </transition>
@@ -123,6 +138,8 @@ watch(
       v-if="outgoingCall"
       :outgoing-call="outgoingCall"
       :local-stream="localStream"
+      :is-muted="isMuted"
+      @toggle-mute="call.toggleMute"
       @cancel="call.endCall({ isInitiator: true })"
     />
   </transition>

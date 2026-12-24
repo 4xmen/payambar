@@ -15,28 +15,29 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-type PendingCall struct {
-	Event     *MessageEvent
-	CreatedAt time.Time
-}
-
 type Hub struct {
-	clients       map[int]*Client
-	pendingCalls  map[int]*PendingCall
-	broadcast     chan interface{}
-	register      chan *Client
-	unregister    chan *Client
-	db            *sql.DB
-	mu            sync.RWMutex
-	pushNotifier  PushNotifier
-	stop          chan struct{}
-	usernameCache sync.Map
+	clients               map[int]*Client
+	pendingCalls          map[int]*PendingCall
+	declineTokens         map[string]declineTarget
+	broadcast             chan interface{}
+	register              chan *Client
+	unregister            chan *Client
+	db                    *sql.DB
+	mu                    sync.RWMutex
+	pushNotifier          PushNotifier
+	callPushFallbackDelay time.Duration
+	stop                  chan struct{}
+	usernameCache         sync.Map
 }
 
 // PushNotifier sends push notifications to offline users.
 type PushNotifier interface {
 	SendNewMessageNotification(receiverID, senderID int, senderUsername string)
 	SendIncomingCallNotification(receiverID int, senderUsername string, callerID int, callType string)
+}
+
+type CallPushNotifierWithToken interface {
+	SendIncomingCallNotificationWithDecline(receiverID int, senderUsername string, callerID int, callType, declineToken string)
 }
 
 type Client struct {
@@ -118,13 +119,15 @@ var upgrader = websocket.Upgrader{
 
 func NewHub(db *sql.DB) *Hub {
 	return &Hub{
-		clients:      make(map[int]*Client),
-		pendingCalls: make(map[int]*PendingCall),
-		broadcast:    make(chan interface{}, 256),
-		register:     make(chan *Client),
-		unregister:   make(chan *Client),
-		db:           db,
-		stop:         make(chan struct{}),
+		clients:               make(map[int]*Client),
+		pendingCalls:          make(map[int]*PendingCall),
+		declineTokens:         make(map[string]declineTarget),
+		broadcast:             make(chan interface{}, 256),
+		register:              make(chan *Client),
+		unregister:            make(chan *Client),
+		db:                    db,
+		callPushFallbackDelay: 2500 * time.Millisecond,
+		stop:                  make(chan struct{}),
 	}
 }
 
@@ -289,13 +292,7 @@ func (h *Hub) Run() {
 				close(existing.send)
 			}
 			h.clients[client.userID] = client
-			var pendingOffer *MessageEvent
-			if pending, ok := h.pendingCalls[client.userID]; ok {
-				if time.Since(pending.CreatedAt) < 45*time.Second {
-					pendingOffer = pending.Event
-				}
-				delete(h.pendingCalls, client.userID)
-			}
+			pendingOffer, pendingCandidates := h.takePendingCallLocked(client.userID)
 			totalClients := len(h.clients)
 			h.mu.Unlock()
 			log.Printf("User %d connected (total: %d)", client.userID, totalClients)
@@ -312,13 +309,7 @@ func (h *Hub) Run() {
 			}
 			// Messages sent while this user was offline are now deliverable.
 			go h.markPendingDelivered(client.userID)
-			if pendingOffer != nil {
-				select {
-				case client.send <- pendingOffer:
-					log.Printf("Delivered pending call offer to user %d from user %d", client.userID, pendingOffer.SenderID)
-				default:
-				}
-			}
+			deliverPendingCall(client, pendingOffer, pendingCandidates)
 
 		case client := <-h.unregister:
 			h.mu.Lock()
@@ -425,43 +416,7 @@ func (h *Hub) broadcast_message(message interface{}) {
 			}
 			h.mu.RUnlock()
 		} else {
-			// WebRTC signaling - forward to receiver if online
-			h.mu.Lock()
-			client, receiverOnline := h.clients[msg.ReceiverID]
-			if receiverOnline {
-				select {
-				case client.send <- msg:
-				default:
-				}
-			}
-
-			if msg.Type == "call_offer" {
-				if !receiverOnline {
-					now := time.Now()
-					for uid, p := range h.pendingCalls {
-						if now.Sub(p.CreatedAt) >= 45*time.Second {
-							delete(h.pendingCalls, uid)
-						}
-					}
-					h.pendingCalls[msg.ReceiverID] = &PendingCall{
-						Event:     msg,
-						CreatedAt: now,
-					}
-				}
-			} else if msg.Type == "call_hangup" || msg.Type == "call_reject" {
-				delete(h.pendingCalls, msg.ReceiverID)
-				delete(h.pendingCalls, msg.SenderID)
-			}
-			h.mu.Unlock()
-
-			if pn := h.getPushNotifier(); msg.Type == "call_offer" && !receiverOnline && pn != nil {
-				receiverID := msg.ReceiverID
-				senderID := msg.SenderID
-				callType := callTypeFromPayload(msg.Payload)
-				go func(rID, sID int, cType string) {
-					pn.SendIncomingCallNotification(rID, h.lookupUsername(sID), sID, cType)
-				}(receiverID, senderID, callType)
-			}
+			h.broadcastSignalingEvent(msg)
 		}
 	}
 }
@@ -508,9 +463,9 @@ func (c *Client) readPump() {
 	}()
 
 	c.conn.SetReadLimit(1 << 20)
-	c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	c.conn.SetReadDeadline(time.Now().Add(35 * time.Second))
 	c.conn.SetPongHandler(func(string) error {
-		c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		c.conn.SetReadDeadline(time.Now().Add(35 * time.Second))
 		return nil
 	})
 
@@ -522,7 +477,7 @@ func (c *Client) readPump() {
 			}
 			break
 		}
-		c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		c.conn.SetReadDeadline(time.Now().Add(35 * time.Second))
 
 		var event InboundEvent
 		if err := json.Unmarshal(data, &event); err != nil {
@@ -694,28 +649,6 @@ func (c *Client) handleMessageEvent(event *InboundEvent) {
 	c.hub.enqueueBroadcast(msg)
 }
 
-func callTypeFromPayload(payload map[string]interface{}) string {
-	if rawType, ok := payload["call_type"].(string); ok && rawType == "video" {
-		return "video"
-	}
-	return "audio"
-}
-
-func (c *Client) handleSignalingEvent(event *InboundEvent) {
-	if event == nil || event.ReceiverID <= 0 || event.ReceiverID == c.userID {
-		return
-	}
-
-	msg := &MessageEvent{
-		Type:       event.Type,
-		SenderID:   c.userID,
-		ReceiverID: event.ReceiverID,
-		Payload:    event.Payload,
-	}
-
-	c.hub.enqueueBroadcast(msg)
-}
-
 func (c *Client) handleMarkDelivered(event *InboundEvent) {
 	if event == nil || event.MessageID <= 0 {
 		return
@@ -784,7 +717,7 @@ func (c *Client) handleMarkRead(event *InboundEvent) {
 }
 
 func (c *Client) writePump() {
-	ticker := time.NewTicker(54 * time.Second)
+	ticker := time.NewTicker(25 * time.Second)
 	defer func() {
 		ticker.Stop()
 		c.conn.Close()

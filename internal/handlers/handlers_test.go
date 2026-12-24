@@ -785,6 +785,39 @@ func TestGetWebRTCConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("supports comma-separated turn and turns urls", func(t *testing.T) {
+		h := NewMessageHandler(testDB, nil, testUploadDir, 10_485_760, "stun:stun.example.com:19302", "turn:turn.example.com:3478,turns:turn.example.com:443?transport=tcp", "u", "p", nil)
+		r := gin.New()
+		a := NewAuthHandler(testAuthSvc)
+		g := r.Group("/api")
+		g.Use(a.AuthMiddleware())
+		g.GET("/webrtc/config", h.GetWebRTCConfig)
+
+		req := httptest.NewRequest("GET", "/api/webrtc/config", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetWebRTCConfig() status = %d, want 200", w.Code)
+		}
+
+		var resp struct {
+			IceServers []map[string]interface{} `json:"iceServers"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("failed to unmarshal response: %v", err)
+		}
+
+		urls, _ := resp.IceServers[1]["urls"].([]interface{})
+		if len(urls) != 3 {
+			t.Fatalf("expected 3 TURN URLs, got %v", urls)
+		}
+		if urls[2] != "turns:turn.example.com:443?transport=tcp" {
+			t.Fatalf("unexpected turns url: %v", urls[2])
+		}
+	})
+
 	t.Run("issues ephemeral TURN REST credentials when secret is configured", func(t *testing.T) {
 		secret := "turn-shared-secret"
 		h := NewMessageHandler(testDB, nil, testUploadDir, 10_485_760, "stun:stun.example.com:19302", "turn:turn.example.com:3478", "staticuser", "staticpass", nil)

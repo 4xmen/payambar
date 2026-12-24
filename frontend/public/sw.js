@@ -148,6 +148,7 @@ self.addEventListener('push', (event) => {
       url: payload.url || fallbackUrl,
       type: payload.type || 'message',
       caller_id: payload.caller_id,
+      decline_token: payload.decline_token,
       sender_id: payload.sender_id,
       sender_username: payload.sender_username,
     },
@@ -169,12 +170,33 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
+  const data = event.notification.data || {};
+  const isCall = data.type === 'incoming_call';
+
   if (event.action === 'decline') {
+    event.waitUntil(
+      (async () => {
+        if (data.decline_token) {
+          await fetch('/api/calls/decline', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: data.decline_token }),
+          }).catch(() => {});
+        }
+        const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of windowClients) {
+          if (client.url && client.url.startsWith(self.location.origin)) {
+            client.postMessage({
+              type: 'decline_call',
+              caller_id: data.caller_id,
+            });
+          }
+        }
+      })()
+    );
     return;
   }
 
-  const data = event.notification.data || {};
-  const isCall = data.type === 'incoming_call';
   const isAnswerAction = event.action === 'answer';
   let rawUrl = data.url || '/';
   if (isAnswerAction) {

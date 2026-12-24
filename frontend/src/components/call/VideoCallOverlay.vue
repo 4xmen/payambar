@@ -19,6 +19,8 @@ const props = defineProps<{
   isMuted?: boolean;
   isCameraOff?: boolean;
   remoteCameraOff?: boolean;
+  remoteMuted?: boolean;
+  audioPlaybackBlocked?: boolean;
   facingMode?: CameraFacingMode;
   hasMultipleCameras?: boolean;
 }>();
@@ -29,12 +31,39 @@ const emit = defineEmits<{
   (e: 'toggle-mute'): void;
   (e: 'toggle-camera'): void;
   (e: 'switch-camera'): void;
+  (e: 'retry-audio'): void;
 }>();
 
 const remoteVideoRef = ref<HTMLVideoElement | null>(null);
 const localVideoRef = ref<HTMLVideoElement | null>(null);
+const stageRef = ref<HTMLElement | null>(null);
+const videoFitMode = ref<'cover' | 'contain'>('cover');
+const isSwapped = ref(false);
+const pipOffset = ref({ x: 0, y: 0 });
+let dragState: { startX: number; startY: number; origX: number; origY: number; moved: boolean } | null = null;
 
-const showRemoteFallback = computed(() => {
+const pipSupported = computed(() => {
+  return typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled);
+});
+
+const mainStream = computed(() => {
+  if (isSwapped.value) {
+    return props.localStream && !props.isCameraOff ? props.localStream : null;
+  }
+  return props.remoteVideoStream;
+});
+
+const pipStream = computed(() => {
+  if (isSwapped.value) {
+    return props.remoteVideoStream && !props.remoteCameraOff ? props.remoteVideoStream : null;
+  }
+  return props.localStream && !props.isCameraOff ? props.localStream : null;
+});
+
+const showMainFallback = computed(() => {
+  if (isSwapped.value) {
+    return Boolean(props.isCameraOff || !props.localStream);
+  }
   return !props.remoteVideoStream || Boolean(props.remoteCameraOff);
 });
 
@@ -49,6 +78,7 @@ const statusText = computed(() => {
 });
 
 const fallbackLabel = computed(() => {
+  if (isSwapped.value && props.isCameraOff) return 'دوربین شما خاموش است';
   if (props.remoteCameraOff) return 'دوربین مخاطب خاموش است';
   if (props.connectionState === 'reconnecting') return 'در حال اتصال مجدد...';
   if (isWaitingForConnection.value) return 'در حال اتصال...';
@@ -59,6 +89,65 @@ const fallbackLabel = computed(() => {
 const isWeakSignal = computed(() => {
   return props.connectionState === 'reconnecting' || props.connectionQuality === 1;
 });
+
+function toggleVideoFit() {
+  videoFitMode.value = videoFitMode.value === 'cover' ? 'contain' : 'cover';
+}
+
+async function togglePictureInPicture() {
+  const el = remoteVideoRef.value as (HTMLVideoElement & {
+    requestPictureInPicture?: () => Promise<unknown>;
+  }) | null;
+  if (!el) return;
+  try {
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture();
+    } else if (typeof el.requestPictureInPicture === 'function') {
+      await el.requestPictureInPicture();
+    }
+  } catch {
+  }
+}
+
+function onPipPointerDown(e: PointerEvent) {
+  dragState = {
+    startX: e.clientX,
+    startY: e.clientY,
+    origX: pipOffset.value.x,
+    origY: pipOffset.value.y,
+    moved: false,
+  };
+  (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
+}
+
+function onPipPointerMove(e: PointerEvent) {
+  if (!dragState) return;
+  const dx = e.clientX - dragState.startX;
+  const dy = e.clientY - dragState.startY;
+  if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+    dragState.moved = true;
+  }
+  if (!dragState.moved) return;
+  const stageRect = stageRef.value?.getBoundingClientRect();
+  const pipEl = e.currentTarget as HTMLElement | null;
+  const pipWidth = pipEl?.offsetWidth || 116;
+  const pipHeight = pipEl?.offsetHeight || 164;
+  const maxX = stageRect ? Math.max(0, stageRect.width - pipWidth - 16) : 240;
+  const maxY = stageRect ? Math.max(0, stageRect.height - pipHeight - 16) : 320;
+  pipOffset.value = {
+    x: Math.max(-maxX, Math.min(0, dragState.origX + dx)),
+    y: Math.max(-maxY, Math.min(0, dragState.origY + dy)),
+  };
+}
+
+function onPipPointerUp() {
+  if (!dragState) return;
+  const wasTap = !dragState.moved;
+  dragState = null;
+  if (wasTap && props.remoteVideoStream && !props.remoteCameraOff) {
+    isSwapped.value = !isSwapped.value;
+  }
+}
 
 function bindVideoElement(elRef: Ref<HTMLVideoElement | null>, getStream: () => MediaStream | null) {
   watch(
@@ -76,8 +165,8 @@ function bindVideoElement(elRef: Ref<HTMLVideoElement | null>, getStream: () => 
   );
 }
 
-bindVideoElement(remoteVideoRef, () => props.remoteVideoStream);
-bindVideoElement(localVideoRef, () => (props.localStream && !props.isCameraOff ? props.localStream : null));
+bindVideoElement(remoteVideoRef, () => mainStream.value);
+bindVideoElement(localVideoRef, () => pipStream.value);
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
@@ -90,7 +179,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
-  <div class="video-call-overlay" role="dialog" aria-modal="true" aria-label="تماس تصویری">
+  <div
+    class="video-call-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-label="تماس تصویری"
+  >
     <div class="video-call-ambient" aria-hidden="true"></div>
 
     <header class="video-call-topbar">
@@ -112,6 +206,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             >
               {{ statusText }}
             </span>
+            <span v-if="remoteMuted" class="video-remote-muted-pill" title="مخاطب بی‌صدا است">
+              <CallIcon name="mic-off" :size="11" />
+              <span>بی‌صدا</span>
+            </span>
             <SignalBars
               :connection-state="connectionState"
               :connection-quality="connectionQuality"
@@ -120,29 +218,66 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         </div>
       </div>
 
-      <button
-        type="button"
-        class="video-minimize-btn"
-        @click="emit('minimize')"
-        aria-label="کوچک کردن پنجره تماس"
-        title="بازگشت به گفتگو"
-      >
-        <CallIcon name="minimize" :size="18" />
-      </button>
+      <div class="video-topbar-actions">
+        <button
+          type="button"
+          class="video-top-btn video-fit-btn"
+          :aria-label="videoFitMode === 'cover' ? 'نمایش کامل تصویر' : 'پر کردن صفحه'"
+          :title="videoFitMode === 'cover' ? 'نمایش کامل تصویر' : 'پر کردن صفحه'"
+          @click="toggleVideoFit"
+        >
+          <CallIcon name="fit" :size="17" />
+        </button>
+
+        <button
+          v-if="pipSupported && remoteVideoStream && !remoteCameraOff"
+          type="button"
+          class="video-top-btn"
+          aria-label="تصویر در تصویر"
+          title="تصویر در تصویر"
+          @click="togglePictureInPicture"
+        >
+          <CallIcon name="pip" :size="17" />
+        </button>
+
+        <button
+          type="button"
+          class="video-minimize-btn"
+          @click="emit('minimize')"
+          aria-label="کوچک کردن پنجره تماس"
+          title="بازگشت به گفتگو"
+        >
+          <CallIcon name="minimize" :size="18" />
+        </button>
+      </div>
     </header>
 
-    <div class="video-call-stage">
+    <div ref="stageRef" class="video-call-stage">
+      <button
+        v-if="audioPlaybackBlocked"
+        type="button"
+        class="video-audio-unlock-banner"
+        @click="emit('retry-audio')"
+      >
+        <CallIcon name="volume" :size="16" />
+        <span>پخش صدا مسدود شده است؛ برای فعال‌سازی ضربه بزنید</span>
+      </button>
+
       <video
-        v-show="!showRemoteFallback"
+        v-show="!showMainFallback"
         ref="remoteVideoRef"
         class="remote-video-el"
+        :class="{
+          'is-contain': videoFitMode === 'contain',
+          mirrored: isSwapped && facingMode !== 'environment',
+        }"
         autoplay
         playsinline
         muted
       ></video>
 
       <transition name="fade">
-        <div v-if="showRemoteFallback" class="remote-video-fallback">
+        <div v-if="showMainFallback" class="remote-video-fallback">
           <div class="video-fallback-avatar-wrap">
             <span
               v-if="isWaitingForConnection || connectionState === 'reconnecting'"
@@ -168,22 +303,30 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
       <div
         class="local-video-pip"
-        :class="{ 'is-off': isCameraOff || !localStream }"
+        :class="{
+          'is-off': !pipStream,
+          'is-swappable': Boolean(remoteVideoStream && !remoteCameraOff),
+        }"
+        :style="{ transform: `translate3d(${pipOffset.x}px, ${pipOffset.y}px, 0)` }"
+        @pointerdown="onPipPointerDown"
+        @pointermove="onPipPointerMove"
+        @pointerup="onPipPointerUp"
+        @pointercancel="onPipPointerUp"
       >
         <video
-          v-show="Boolean(localStream) && !isCameraOff"
+          v-show="Boolean(pipStream)"
           ref="localVideoRef"
           class="local-video-el"
-          :class="{ mirrored: facingMode !== 'environment' }"
+          :class="{ mirrored: !isSwapped && facingMode !== 'environment' }"
           autoplay
           playsinline
           muted
         ></video>
-        <div v-if="!localStream || isCameraOff" class="local-video-placeholder">
+        <div v-if="!pipStream" class="local-video-placeholder">
           <span v-if="!localStream" class="local-video-spinner" aria-hidden="true"></span>
           <CallIcon v-else :name="isCameraOff ? 'video-off' : 'video'" :size="20" />
         </div>
-        <span v-if="isCameraOff" class="local-video-chip">دوربین خاموش</span>
+        <span v-if="!isSwapped && isCameraOff" class="local-video-chip">دوربین خاموش</span>
       </div>
     </div>
 
@@ -276,7 +419,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
 .video-call-topbar {
   position: relative;
-  z-index: 3;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -354,9 +497,30 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   color: #fca5a5;
 }
 
-.video-minimize-btn {
-  width: 40px;
-  height: 40px;
+.video-remote-muted-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.28);
+  color: #fecaca;
+  font-size: 0.65rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.video-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.video-minimize-btn,
+.video-top-btn {
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.1);
@@ -371,11 +535,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   transition: background 0.15s ease, transform 0.12s ease;
 }
 
-.video-minimize-btn:hover {
+.video-minimize-btn:hover,
+.video-top-btn:hover {
   background: rgba(255, 255, 255, 0.2);
 }
 
-.video-minimize-btn:active {
+.video-minimize-btn:active,
+.video-top-btn:active {
   transform: scale(0.94);
 }
 
@@ -390,11 +556,38 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   overflow: hidden;
 }
 
+.video-audio-unlock-banner {
+  position: absolute;
+  top: 0.75rem;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.25);
+  color: #fef3c7;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+}
+
 .remote-video-el {
   width: 100%;
   height: 100%;
   object-fit: cover;
   background: #080d17;
+}
+
+.remote-video-el.is-contain {
+  object-fit: contain;
+}
+
+.remote-video-el.mirrored {
+  transform: scaleX(-1);
 }
 
 .remote-video-fallback {
@@ -485,7 +678,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.85);
   background: #162033;
   z-index: 3;
+  touch-action: none;
   transition: border-color 0.2s ease;
+}
+
+.local-video-pip.is-swappable {
+  cursor: pointer;
 }
 
 .local-video-pip.is-off {

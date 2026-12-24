@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import type { OutgoingCall } from '../../types';
 import CallIcon from './CallIcon.vue';
 
 const props = defineProps<{
   outgoingCall: OutgoingCall;
   localStream?: MediaStream | null;
+  isMuted?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'cancel'): void;
+  (e: 'toggle-mute'): void;
 }>();
 
 const previewVideoRef = ref<HTMLVideoElement | null>(null);
@@ -28,12 +30,6 @@ watch(
   },
   { immediate: true }
 );
-
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('cancel');
-}
-onMounted(() => window.addEventListener('keydown', onKey));
-onUnmounted(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
@@ -110,7 +106,21 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         </transition>
       </div>
 
-      <div class="call-actions call-actions--single">
+      <div class="call-actions">
+        <button
+          type="button"
+          class="call-action-btn call-pre-mute-btn"
+          :class="{ 'is-muted': isMuted }"
+          :disabled="!localStream"
+          :aria-label="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
+          @click="emit('toggle-mute')"
+        >
+          <span class="call-action-icon">
+            <CallIcon :name="isMuted ? 'mic-off' : 'mic'" :size="22" />
+          </span>
+          <span class="call-action-label">{{ isMuted ? 'بی‌صدا' : 'میکروفون' }}</span>
+        </button>
+
         <button
           type="button"
           class="call-action-btn btn-decline call-cancel-btn"
@@ -189,5 +199,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   font-size: 0.75rem;
   font-weight: 600;
   color: #ffffff;
+}
+
+.call-pre-mute-btn .call-action-icon {
+  width: 58px;
+  height: 58px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.call-pre-mute-btn.is-muted .call-action-icon {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+}
+
+.call-pre-mute-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 </style>

@@ -6,6 +6,7 @@ defineProps<{
   conversation: Conversation | null;
   currentConversationId: number | null;
   isTyping?: boolean;
+  callDisabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -68,9 +69,10 @@ const emit = defineEmits<{
         type="button"
         class="icon-btn ghost video-call-btn"
         v-if="currentConversationId"
+        :disabled="callDisabled"
         @click="emit('video-call')"
         aria-label="تماس تصویری"
-        title="تماس تصویری"
+        :title="callDisabled ? 'در حال حاضر امکان برقراری تماس نیست' : 'تماس تصویری'"
       >
         <CallIcon name="video" :size="20" />
       </button>
@@ -78,9 +80,10 @@ const emit = defineEmits<{
         type="button"
         class="icon-btn ghost call-btn"
         v-if="currentConversationId"
+        :disabled="callDisabled"
         @click="emit('call')"
         aria-label="تماس صوتی"
-        title="تماس صوتی"
+        :title="callDisabled ? 'در حال حاضر امکان برقراری تماس نیست' : 'تماس صوتی'"
       >
         <CallIcon name="phone" :size="20" />
       </button>

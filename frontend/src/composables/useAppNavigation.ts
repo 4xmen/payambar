@@ -13,6 +13,7 @@ export interface AppNavigationOptions {
   onLeaveConversation: () => void;
   onCloseMenus: () => void;
   onAutoAnswer: (callerId: number | null) => void;
+  onDeclineCall?: (callerId: number | null) => void;
   onSharedText: (sharedText: string) => void;
   onPushSubscriptionChanged?: (subscription: PushSubscriptionJSON) => void;
   isAuthed: () => boolean;
@@ -212,6 +213,9 @@ export function useAppNavigation(options: AppNavigationOptions) {
     if (event.data?.type === 'auto_answer') {
       const callerId = event.data.caller_id ? Number(event.data.caller_id) : null;
       options.onAutoAnswer(callerId);
+    } else if (event.data?.type === 'decline_call') {
+      const callerId = event.data.caller_id ? Number(event.data.caller_id) : null;
+      options.onDeclineCall?.(callerId);
     } else if (event.data?.type === 'open_chat') {
       const targetId = Number(event.data.user_id);
       if (targetId && options.isAuthed()) {

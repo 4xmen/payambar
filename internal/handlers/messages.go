@@ -1969,40 +1969,46 @@ func (h *MessageHandler) GetWebRTCConfig(c *gin.Context) {
 
 	// Add TURN server if configured (provide both UDP and TCP for mobile compatibility)
 	if h.turnServer != "" {
-		// Parse the TURN server URL to generate both UDP and TCP variants
-		// e.g., turn:turn.example.com:3478 becomes [turn:...:3478, turn:...:3478?transport=tcp]
-		turnUrls := []string{h.turnServer}
-		// Add TCP transport variant for mobile networks that block UDP
-		if !strings.Contains(h.turnServer, "transport=") {
-			turnUrls = append(turnUrls, h.turnServer+"?transport=tcp")
+		var turnUrls []string
+		for _, raw := range strings.Split(h.turnServer, ",") {
+			u := strings.TrimSpace(raw)
+			if u == "" {
+				continue
+			}
+			turnUrls = append(turnUrls, u)
+			if !strings.Contains(u, "transport=") {
+				turnUrls = append(turnUrls, u+"?transport=tcp")
+			}
 		}
 
-		turnConfig := gin.H{
-			"urls": turnUrls,
+		if len(turnUrls) > 0 {
+			turnConfig := gin.H{
+				"urls": turnUrls,
+			}
+			if h.turnSecret != "" {
+				ttl := h.turnTTL
+				if ttl <= 0 {
+					ttl = 12 * time.Hour
+				}
+				userTag := fmt.Sprint(userID)
+				username, credential, err := turn.GenerateLongTermTURNRESTCredentials(h.turnSecret, userTag, ttl)
+				if err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to generate TURN credentials")})
+					return
+				}
+				turnConfig["username"] = username
+				turnConfig["credential"] = credential
+				responseTTL = int64(ttl.Seconds())
+			} else {
+				if h.turnUsername != "" {
+					turnConfig["username"] = h.turnUsername
+				}
+				if h.turnPassword != "" {
+					turnConfig["credential"] = h.turnPassword
+				}
+			}
+			iceServers = append(iceServers, turnConfig)
 		}
-		if h.turnSecret != "" {
-			ttl := h.turnTTL
-			if ttl <= 0 {
-				ttl = 12 * time.Hour
-			}
-			userTag := fmt.Sprint(userID)
-			username, credential, err := turn.GenerateLongTermTURNRESTCredentials(h.turnSecret, userTag, ttl)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": __("failed to generate TURN credentials")})
-				return
-			}
-			turnConfig["username"] = username
-			turnConfig["credential"] = credential
-			responseTTL = int64(ttl.Seconds())
-		} else {
-			if h.turnUsername != "" {
-				turnConfig["username"] = h.turnUsername
-			}
-			if h.turnPassword != "" {
-				turnConfig["credential"] = h.turnPassword
-			}
-		}
-		iceServers = append(iceServers, turnConfig)
 	}
 
 	c.Header("Cache-Control", "no-store")

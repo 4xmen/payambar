@@ -2991,6 +2991,13 @@ dialog.modal[open] .confirm-modal-card {
     animation: acceptPulse 2.2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
 
+.btn-accept-audio .call-action-icon {
+    background: linear-gradient(145deg, #3b82f6, #2563eb);
+    box-shadow:
+        0 12px 26px -8px rgba(37, 99, 235, 0.55),
+        inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
 .btn-decline .call-action-icon {
     background: linear-gradient(145deg, #ef4444, #dc2626);
     box-shadow:

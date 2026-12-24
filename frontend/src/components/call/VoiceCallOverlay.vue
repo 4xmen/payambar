@@ -5,20 +5,30 @@ import type { CallConnectionState, ConnectionQualityLevel } from '../../composab
 import CallIcon from './CallIcon.vue';
 import SignalBars from './SignalBars.vue';
 
-const props = defineProps<{
-  activeCall: ActiveCall;
-  callDuration: string;
-  connectionState?: CallConnectionState;
-  connectionQuality?: ConnectionQualityLevel;
-  isMuted?: boolean;
-  isSpeaking?: boolean;
-  micLevel?: number;
-}>();
+const props = withDefaults(
+  defineProps<{
+    activeCall: ActiveCall;
+    callDuration: string;
+    connectionState?: CallConnectionState;
+    connectionQuality?: ConnectionQualityLevel;
+    isMuted?: boolean;
+    remoteMuted?: boolean;
+    isSpeaking?: boolean;
+    micLevel?: number;
+    remoteSpeaking?: boolean;
+    remoteAudioLevel?: number;
+    audioPlaybackBlocked?: boolean;
+  }>(),
+  {
+    remoteSpeaking: undefined,
+  }
+);
 
 const emit = defineEmits<{
   (e: 'minimize'): void;
   (e: 'hangup'): void;
   (e: 'toggle-mute'): void;
+  (e: 'retry-audio'): void;
 }>();
 
 const isConnecting = computed(() => {
@@ -35,11 +45,34 @@ const statusText = computed(() => {
   return 'در حال اتصال...';
 });
 
-const isSpeakingActive = computed(() => {
-  return Boolean(props.isSpeaking) && props.connectionState === 'connected' && !props.isMuted;
+const peerVoice = computed(() => {
+  if (props.remoteSpeaking !== undefined) {
+    if (props.remoteMuted || props.connectionState !== 'connected') {
+      return { active: false, level: 0 };
+    }
+    const level =
+      typeof props.remoteAudioLevel === 'number' && Number.isFinite(props.remoteAudioLevel)
+        ? Math.max(0, Math.min(1, props.remoteAudioLevel))
+        : props.remoteSpeaking
+          ? 0.6
+          : 0;
+    return { active: Boolean(props.remoteSpeaking), level };
+  }
+  if (props.isMuted || props.connectionState !== 'connected') {
+    return { active: false, level: 0 };
+  }
+  const level =
+    typeof props.micLevel === 'number' && Number.isFinite(props.micLevel)
+      ? Math.max(0, Math.min(1, props.micLevel))
+      : props.isSpeaking
+        ? 0.6
+        : 0;
+  return { active: Boolean(props.isSpeaking), level };
 });
 
-const effectiveLevel = computed(() => {
+const isSpeakingActive = computed(() => peerVoice.value.active);
+
+const effectiveLocalLevel = computed(() => {
   if (props.isMuted || props.connectionState !== 'connected') return 0;
   if (typeof props.micLevel === 'number' && Number.isFinite(props.micLevel)) {
     return Math.max(0, Math.min(1, props.micLevel));
@@ -47,11 +80,11 @@ const effectiveLevel = computed(() => {
   return props.isSpeaking ? 0.6 : 0;
 });
 
-const avatarScale = computed(() => 1 + effectiveLevel.value * 0.06);
+const avatarScale = computed(() => 1 + peerVoice.value.level * 0.06);
 
 const barWeights = [0.55, 0.85, 1, 0.75, 0.5];
 const meterBars = computed(() => {
-  const level = effectiveLevel.value;
+  const level = effectiveLocalLevel.value;
   return barWeights.map((weight) => Math.round(4 + level * weight * 26));
 });
 
@@ -99,6 +132,16 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
     </header>
 
     <main class="voice-call-stage">
+      <button
+        v-if="audioPlaybackBlocked"
+        type="button"
+        class="call-audio-unlock-banner"
+        @click="emit('retry-audio')"
+      >
+        <CallIcon name="volume" :size="16" />
+        <span>پخش صدا مسدود شده است؛ برای فعال‌سازی ضربه بزنید</span>
+      </button>
+
       <div
         class="voice-avatar-wrap"
         :class="{
@@ -121,7 +164,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           <span v-else>{{ (activeCall.username || '?').charAt(0).toUpperCase() }}</span>
         </div>
         <span class="voice-type-badge" aria-hidden="true">
-          <CallIcon :name="isMuted ? 'mic-off' : 'phone'" :size="16" />
+          <CallIcon :name="remoteMuted ? 'mic-off' : 'phone'" :size="16" />
         </span>
       </div>
 
@@ -139,6 +182,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         ></span>
         <span>{{ statusText }}</span>
       </div>
+
+      <p v-if="remoteMuted" class="voice-remote-muted-pill">
+        <CallIcon name="mic-off" :size="13" />
+        <span>میکروفون مخاطب بسته است</span>
+      </p>
 
       <div v-if="showLevelMeter" class="voice-level-meter" aria-hidden="true">
         <span
@@ -241,7 +289,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
 .voice-call-topbar {
   position: relative;
-  z-index: 2;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -286,6 +334,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   color: rgba(255, 255, 255, 0.86);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+}
+
+.call-audio-unlock-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+  margin-bottom: 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.2);
+  color: #fef3c7;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .voice-call-stage {
@@ -430,6 +494,19 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   background: rgba(239, 68, 68, 0.18);
   border-color: rgba(239, 68, 68, 0.3);
   color: #fecaca;
+}
+
+.voice-remote-muted-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #fecaca;
+  font-size: 0.75rem;
 }
 
 .voice-level-meter {

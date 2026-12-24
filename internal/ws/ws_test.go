@@ -908,17 +908,9 @@ func TestVideoCallSignalingAndMediaState(t *testing.T) {
 		},
 	})
 
-	select {
-	case raw := <-client2.send:
-		ev, ok := raw.(*MessageEvent)
-		if !ok || ev.Type != "call_media_state" {
-			t.Fatalf("expected call_media_state event, got %#v", raw)
-		}
-		if ev.Payload["cameraOff"] != true {
-			t.Fatalf("expected cameraOff=true, got %#v", ev.Payload["cameraOff"])
-		}
-	case <-time.After(time.Second):
-		t.Fatal("client2 did not receive call_media_state")
+	ev := waitForEventOfType(t, client2.send, "call_media_state", time.Second)
+	if ev.Payload["cameraOff"] != true {
+		t.Fatalf("expected cameraOff=true, got %#v", ev.Payload["cameraOff"])
 	}
 
 	client1.handleSignalingEvent(&InboundEvent{
@@ -950,14 +942,9 @@ func TestVideoCallSignalingAndMediaState(t *testing.T) {
 		},
 	})
 
-	select {
-	case raw := <-client2.send:
-		ev, ok := raw.(*MessageEvent)
-		if !ok || ev.Type != "call_renegotiate" {
-			t.Fatalf("expected call_renegotiate event, got %#v", raw)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("client2 did not receive call_renegotiate")
+	renegEv := waitForEventOfType(t, client2.send, "call_renegotiate", time.Second)
+	if renegEv.SenderID != 1 {
+		t.Fatalf("expected SenderID=1, got %d", renegEv.SenderID)
 	}
 
 	client1.handleSignalingEvent(&InboundEvent{
@@ -975,5 +962,109 @@ func TestVideoCallSignalingAndMediaState(t *testing.T) {
 	case callType := <-pushStub.ch:
 		t.Fatalf("unexpected push notification for call_renegotiate: %q", callType)
 	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+func TestPendingCallQueuesIceCandidatesAndDeclineToken(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+
+	hub := NewHub(db)
+	defer hub.Stop()
+	go hub.Run()
+
+	client1 := &Client{userID: 1, hub: hub, send: make(chan interface{}, 16)}
+	hub.register <- client1
+	waitForRegistered(t, hub, 1)
+
+	client1.handleSignalingEvent(&InboundEvent{
+		Type:       "call_offer",
+		ReceiverID: 2,
+		Payload: map[string]interface{}{
+			"offer":     "sdp-offer",
+			"call_type": "video",
+			"call_id":   "call-queued-1",
+		},
+	})
+
+	client1.handleSignalingEvent(&InboundEvent{
+		Type:       "ice_candidate",
+		ReceiverID: 2,
+		Payload: map[string]interface{}{
+			"candidate": map[string]interface{}{"candidate": "cand-1"},
+			"call_id":   "call-queued-1",
+		},
+	})
+
+	waitForCondition(t, time.Second, "pending call and candidate stored", func() bool {
+		hub.mu.RLock()
+		defer hub.mu.RUnlock()
+		p := hub.pendingCalls[2]
+		return p != nil && len(p.Candidates) == 1
+	})
+
+	client2 := &Client{userID: 2, hub: hub, send: make(chan interface{}, 16)}
+	hub.register <- client2
+
+	offerEv := waitForEventOfType(t, client2.send, "call_offer", time.Second)
+	if offerEv.Payload["sender_username"] != "user1" {
+		t.Fatalf("expected enriched sender_username=user1, got %v", offerEv.Payload["sender_username"])
+	}
+	candEv := waitForEventOfType(t, client2.send, "ice_candidate", time.Second)
+	if candEv.Payload["call_id"] != "call-queued-1" {
+		t.Fatalf("expected queued ice_candidate for call-queued-1, got %+v", candEv.Payload)
+	}
+
+	token := hub.createDeclineToken(1, 2, "call-queued-2")
+	if token == "" {
+		t.Fatal("expected non-empty decline token")
+	}
+	if !hub.DeclineCallByToken(token) {
+		t.Fatal("expected DeclineCallByToken to succeed")
+	}
+	if hub.DeclineCallByToken(token) {
+		t.Fatal("expected second DeclineCallByToken call to fail")
+	}
+
+	rejectEv := waitForEventOfType(t, client1.send, "call_reject", time.Second)
+	if rejectEv.SenderID != 2 || rejectEv.Payload["call_id"] != "call-queued-2" {
+		t.Fatalf("unexpected call_reject event: %+v", rejectEv)
+	}
+}
+
+func TestStaleOnlineCallTriggersPushFallbackWhenUnacked(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+
+	hub := NewHub(db)
+	hub.callPushFallbackDelay = 20 * time.Millisecond
+	pushStub := &stubCallPushNotifier{ch: make(chan string, 4)}
+	hub.SetPushNotifier(pushStub)
+	defer hub.Stop()
+	go hub.Run()
+
+	client1 := &Client{userID: 1, hub: hub, send: make(chan interface{}, 16)}
+	client2 := &Client{userID: 2, hub: hub, send: make(chan interface{}, 16)}
+	hub.register <- client1
+	hub.register <- client2
+	waitForRegistered(t, hub, 1, 2)
+
+	client1.handleSignalingEvent(&InboundEvent{
+		Type:       "call_offer",
+		ReceiverID: 2,
+		Payload: map[string]interface{}{
+			"offer":     "sdp",
+			"call_type": "audio",
+			"call_id":   "call-stale-1",
+		},
+	})
+
+	select {
+	case callType := <-pushStub.ch:
+		if callType != "audio" {
+			t.Fatalf("expected audio push fallback, got %q", callType)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected push fallback when online client did not ack call_ringing")
 	}
 }

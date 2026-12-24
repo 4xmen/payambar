@@ -9,15 +9,33 @@ export interface AcquiredCallMedia {
   hasMultipleCameras: boolean;
 }
 
+export function buildAudioConstraints(deviceId?: string): MediaTrackConstraints | boolean {
+  const constraints: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+  if (deviceId) {
+    constraints.deviceId = { exact: deviceId };
+  }
+  return constraints;
+}
+
 export function buildVideoConstraints(
-  facing: CameraFacingMode | { exact: CameraFacingMode }
+  facing: CameraFacingMode | { exact: CameraFacingMode },
+  deviceId?: string
 ): MediaTrackConstraints {
-  return {
-    facingMode: facing,
+  const constraints: MediaTrackConstraints = {
     width: { ideal: 1280 },
     height: { ideal: 720 },
     frameRate: { ideal: 30 },
   };
+  if (deviceId) {
+    constraints.deviceId = { exact: deviceId };
+  } else {
+    constraints.facingMode = facing;
+  }
+  return constraints;
 }
 
 export async function detectMultipleCameras(): Promise<boolean> {
@@ -39,19 +57,25 @@ export async function acquireCallMedia(
   if (requestedType === 'video') {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
+        audio: buildAudioConstraints(),
         video: buildVideoConstraints(facing),
       });
       const hasMultipleCameras = await detectMultipleCameras();
       return { stream, hasVideo: true, fellBackToAudio: false, hasMultipleCameras };
     } catch (videoErr) {
       console.warn('[WebRTC] Video acquisition failed, falling back to audio-only:', videoErr);
-      const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: buildAudioConstraints(),
+        video: false,
+      });
       return { stream: audioStream, hasVideo: false, fellBackToAudio: true, hasMultipleCameras: false };
     }
   }
 
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: buildAudioConstraints(),
+    video: false,
+  });
   return { stream, hasVideo: false, fellBackToAudio: false, hasMultipleCameras: false };
 }
 
@@ -73,11 +97,11 @@ function isPermissionError(err: unknown): boolean {
   return name === 'NotAllowedError' || name === 'SecurityError';
 }
 
-function findVideoSender(pc: RTCPeerConnection): RTCRtpSender | undefined {
-  const byTrack = pc.getSenders().find((s) => s.track?.kind === 'video');
+function findSenderByKind(pc: RTCPeerConnection, kind: 'audio' | 'video'): RTCRtpSender | undefined {
+  const byTrack = pc.getSenders().find((s) => s.track?.kind === kind);
   if (byTrack) return byTrack;
   if (typeof pc.getTransceivers === 'function') {
-    return pc.getTransceivers().find((t) => t.receiver?.track?.kind === 'video')?.sender;
+    return pc.getTransceivers().find((t) => t.receiver?.track?.kind === kind)?.sender;
   }
   return undefined;
 }
@@ -147,12 +171,13 @@ function isSameCameraTrack(
   return false;
 }
 
-function takeFirstVideoTrack(candidateStream: MediaStream | null): MediaStreamTrack | null {
+function takeFirstTrack(candidateStream: MediaStream | null, kind: 'audio' | 'video'): MediaStreamTrack | null {
   if (!candidateStream) return null;
-  const tracks = candidateStream.getVideoTracks();
+  const tracks = kind === 'video' ? candidateStream.getVideoTracks() : candidateStream.getAudioTracks();
   const [first, ...rest] = tracks;
   rest.forEach((t) => t.stop());
-  candidateStream.getAudioTracks().forEach((t) => t.stop());
+  const opposite = kind === 'video' ? candidateStream.getAudioTracks() : candidateStream.getVideoTracks();
+  opposite.forEach((t) => t.stop());
   return first ?? null;
 }
 
@@ -161,8 +186,9 @@ async function acquireSwitchedVideoTrack(
   currentFacing: CameraFacingMode,
   oldDeviceId?: string
 ): Promise<MediaStreamTrack | null> {
-  const primaryTrack = takeFirstVideoTrack(
-    await tryGetVideoStream(buildVideoConstraints({ exact: nextMode }), true)
+  const primaryTrack = takeFirstTrack(
+    await tryGetVideoStream(buildVideoConstraints({ exact: nextMode }), true),
+    'video'
   );
   if (primaryTrack) {
     return primaryTrack;
@@ -172,24 +198,19 @@ async function acquireSwitchedVideoTrack(
   const altDeviceId = await findAlternativeCameraDeviceId(nextMode, oldDeviceId);
   if (altDeviceId) {
     fallbacks.push(
-      {
-        deviceId: { exact: altDeviceId },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 },
-      },
+      buildVideoConstraints(nextMode, altDeviceId),
       { deviceId: { exact: altDeviceId } }
     );
   }
 
   for (const constraints of fallbacks) {
-    const track = takeFirstVideoTrack(await tryGetVideoStream(constraints));
+    const track = takeFirstTrack(await tryGetVideoStream(constraints), 'video');
     if (track) {
       return track;
     }
   }
 
-  const idealTrack = takeFirstVideoTrack(await tryGetVideoStream(buildVideoConstraints(nextMode)));
+  const idealTrack = takeFirstTrack(await tryGetVideoStream(buildVideoConstraints(nextMode)), 'video');
   if (idealTrack) {
     if (isSameCameraTrack(idealTrack, currentFacing, oldDeviceId)) {
       idealTrack.stop();
@@ -213,7 +234,7 @@ export async function replaceCameraTrack(
     oldTrack && typeof oldTrack.getSettings === 'function'
       ? oldTrack.getSettings().deviceId
       : undefined;
-  const sender = findVideoSender(pc);
+  const sender = findSenderByKind(pc, 'video');
 
   oldTracks.forEach((track) => {
     track.stop();
@@ -225,7 +246,7 @@ export async function replaceCameraTrack(
     const restoreConstraints: MediaTrackConstraints = oldDeviceId
       ? { deviceId: { exact: oldDeviceId } }
       : buildVideoConstraints(currentFacing);
-    const restoredTrack = takeFirstVideoTrack(await tryGetVideoStream(restoreConstraints));
+    const restoredTrack = takeFirstTrack(await tryGetVideoStream(restoreConstraints), 'video');
     if (restoredTrack) {
       if (sender) {
         await sender.replaceTrack(restoredTrack);
@@ -278,10 +299,56 @@ export function prepareRemoteAudioElement(): HTMLAudioElement | null {
     remoteAudio = document.createElement('audio');
     remoteAudio.id = 'remote-audio';
     remoteAudio.autoplay = true;
-    (remoteAudio as any).playsInline = true;
+    remoteAudio.setAttribute('playsinline', '');
     document.body.appendChild(remoteAudio);
   }
   return remoteAudio;
+}
+
+export function unlockRemoteAudioElement(): void {
+  const remoteAudio = prepareRemoteAudioElement();
+  if (!remoteAudio) return;
+  try {
+    remoteAudio.muted = false;
+    if (!remoteAudio.srcObject) {
+      remoteAudio.play?.().catch(() => {});
+    }
+  } catch {
+  }
+}
+
+export async function playRemoteAudioStream(
+  audioStream: MediaStream,
+  onBlockedChange?: (blocked: boolean) => void
+): Promise<boolean> {
+  const remoteAudio = prepareRemoteAudioElement();
+  if (!remoteAudio) return false;
+  remoteAudio.srcObject = audioStream;
+  try {
+    await remoteAudio.play();
+    onBlockedChange?.(false);
+    return true;
+  } catch (err) {
+    const name = getErrorName(err);
+    if (name === 'NotAllowedError') {
+      onBlockedChange?.(true);
+    } else {
+      console.error('Error playing remote audio:', err);
+    }
+    return false;
+  }
+}
+
+export async function retryRemoteAudioPlayback(): Promise<boolean> {
+  const remoteAudio = prepareRemoteAudioElement();
+  if (!remoteAudio) return false;
+  try {
+    remoteAudio.muted = false;
+    await remoteAudio.play();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function cleanupRemoteAudioElement(): void {
@@ -297,6 +364,11 @@ export interface MicLevelMonitor {
   stop: () => void;
 }
 
+function isIOSLikeDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+}
+
 export function createMicLevelMonitor(
   stream: MediaStream,
   options: {
@@ -309,45 +381,53 @@ export function createMicLevelMonitor(
   let ctx: AudioContext | null = null;
   let smoothedLevel = 0;
 
-  try {
-    const Ctx =
-      typeof window !== 'undefined' &&
-      (window.AudioContext || (window as any).webkitAudioContext);
-    if (Ctx) {
-      ctx = new Ctx();
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      ctx.createMediaStreamSource(stream).connect(analyser);
-      const data = new Uint8Array(analyser.fftSize);
-      timer = setInterval(() => {
-        if (options.isMuted()) {
-          smoothedLevel = 0;
-          options.onLevelChange?.(0);
-          options.onSpeakingChange(false);
-          return;
+  if (!isIOSLikeDevice()) {
+    try {
+      const Ctx =
+        typeof window !== 'undefined' &&
+        (window.AudioContext || (window as any).webkitAudioContext);
+      if (Ctx) {
+        ctx = new Ctx();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
         }
-        analyser.getByteTimeDomainData(data);
-        let peak = 0;
-        let sumSquares = 0;
-        for (let i = 0; i < data.length; i++) {
-          const sample = (data[i] - 128) / 128;
-          peak = Math.max(peak, Math.abs(sample));
-          sumSquares += sample * sample;
-        }
-        const rms = Math.sqrt(sumSquares / data.length);
-        const targetLevel = Math.min(1, rms * 4.5);
-        smoothedLevel =
-          targetLevel > smoothedLevel
-            ? targetLevel
-            : smoothedLevel * 0.65 + targetLevel * 0.35;
-        if (smoothedLevel < 0.015) smoothedLevel = 0;
-        options.onLevelChange?.(smoothedLevel);
-        options.onSpeakingChange(peak > 0.04);
-      }, 100);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const data = new Uint8Array(analyser.fftSize);
+        timer = setInterval(() => {
+          if (options.isMuted()) {
+            smoothedLevel = 0;
+            options.onLevelChange?.(0);
+            options.onSpeakingChange(false);
+            return;
+          }
+          if (ctx && ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+          }
+          analyser.getByteTimeDomainData(data);
+          let peak = 0;
+          let sumSquares = 0;
+          for (let i = 0; i < data.length; i++) {
+            const sample = (data[i] - 128) / 128;
+            peak = Math.max(peak, Math.abs(sample));
+            sumSquares += sample * sample;
+          }
+          const rms = Math.sqrt(sumSquares / data.length);
+          const targetLevel = Math.min(1, rms * 4.5);
+          smoothedLevel =
+            targetLevel > smoothedLevel
+              ? targetLevel
+              : smoothedLevel * 0.65 + targetLevel * 0.35;
+          if (smoothedLevel < 0.015) smoothedLevel = 0;
+          options.onLevelChange?.(smoothedLevel);
+          options.onSpeakingChange(peak > 0.04);
+        }, 100);
+      }
+    } catch {
+      options.onLevelChange?.(0);
+      options.onSpeakingChange(false);
     }
-  } catch {
-    options.onLevelChange?.(0);
-    options.onSpeakingChange(false);
   }
 
   return {

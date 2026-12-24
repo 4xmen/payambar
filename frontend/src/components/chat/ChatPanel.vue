@@ -35,6 +35,7 @@ const props = defineProps<{
   sendingVoice: boolean;
   replyingTo?: Message | null;
   isTyping?: boolean;
+  callDisabled?: boolean;
   firstUnreadMessageId?: number | null;
 }>();
 
@@ -363,6 +364,7 @@ defineExpose({
       :conversation="conversation"
       :current-conversation-id="currentConversationId"
       :is-typing="isTyping"
+      :call-disabled="callDisabled"
       @back="emit('back')"
       @call="emit('start-call')"
       @video-call="emit('start-video-call')"
