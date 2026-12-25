@@ -172,7 +172,6 @@ export function useAppNavigation(options: AppNavigationOptions) {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const callFrom = params.get('call_from');
-    const isAutoAnswer = params.get('auto_answer') === '1';
     const sharedParts = [params.get('title'), params.get('text'), params.get('url')]
       .map((v) => (v || '').trim())
       .filter(Boolean);
@@ -181,12 +180,7 @@ export function useAppNavigation(options: AppNavigationOptions) {
       options.onSharedText(sharedParts.join('\n'));
     }
 
-    if (callFrom) {
-      const callerId = Number(callFrom);
-      if (callerId && isAutoAnswer) {
-        options.onAutoAnswer(callerId);
-      }
-    }
+    // A URL never answers a call: anyone can craft one. The user taps Answer in-app.
 
     if (
       callFrom ||

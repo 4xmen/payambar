@@ -198,10 +198,7 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   const isAnswerAction = event.action === 'answer';
-  let rawUrl = data.url || '/';
-  if (isAnswerAction) {
-    rawUrl = rawUrl + (rawUrl.includes('?') ? '&' : '?') + 'auto_answer=1';
-  }
+  const rawUrl = data.url || '/';
   const targetUrl = new URL(rawUrl, self.location.origin).href;
 
   event.waitUntil(

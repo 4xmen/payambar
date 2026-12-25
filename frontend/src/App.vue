@@ -793,38 +793,30 @@ watch(
   }
 );
 
-const pendingAutoAnswerCallerId = ref<number | null>(null);
+// Set only by a tap on the notification's Answer button. It is bound to one
+// caller and expires, so it can never answer a later or unrelated call.
+const AUTO_ANSWER_TTL_MS = 45_000;
+let autoAnswer: { callerId: number; expiresAt: number } | null = null;
 
-function handleAutoAnswer(callerId: number | null) {
-  if (callerId) {
-    pendingAutoAnswerCallerId.value = callerId;
+function tryAutoAnswer() {
+  const callVal = incomingCall.value;
+  if (!autoAnswer || !callVal) return;
+  if (Date.now() >= autoAnswer.expiresAt) {
+    autoAnswer = null;
+    return;
   }
-  call.pendingAutoAnswer.value = true;
-
-  if (incomingCall.value) {
-    if (!callerId || Number(incomingCall.value.sender_id) === callerId) {
-      call.pendingAutoAnswer.value = false;
-      pendingAutoAnswerCallerId.value = null;
-      call.acceptCall();
-    }
-  }
+  if (Number(callVal.sender_id) !== autoAnswer.callerId) return;
+  autoAnswer = null;
+  call.acceptCall();
 }
 
-watch(
-  () => incomingCall.value,
-  (callVal) => {
-    if (callVal && (call.pendingAutoAnswer.value || pendingAutoAnswerCallerId.value !== null)) {
-      if (
-        !pendingAutoAnswerCallerId.value ||
-        Number(callVal.sender_id) === Number(pendingAutoAnswerCallerId.value)
-      ) {
-        call.pendingAutoAnswer.value = false;
-        pendingAutoAnswerCallerId.value = null;
-        call.acceptCall();
-      }
-    }
-  }
-);
+function handleAutoAnswer(callerId: number | null) {
+  if (!callerId) return;
+  autoAnswer = { callerId, expiresAt: Date.now() + AUTO_ANSWER_TTL_MS };
+  tryAutoAnswer();
+}
+
+watch(() => incomingCall.value, tryAutoAnswer);
 
 function resetAuthenticatedState() {
   resetNavigation();
@@ -836,7 +828,7 @@ function resetAuthenticatedState() {
   msgs.clearAllMessages();
   msgs.clearReplyTarget();
   e2ee.resetE2EEState();
-  pendingAutoAnswerCallerId.value = null;
+  autoAnswer = null;
   isProfileModalOpen.value = false;
   showNewChatModal.value = false;
   searchQuery.value = '';

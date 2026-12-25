@@ -9,12 +9,10 @@ export interface CallSignalingContext {
   activeCallUserId: number | null;
   incomingCall: IncomingCall | null;
   outgoingCall: OutgoingCall | null;
-  pendingAutoAnswer: boolean;
   sendWsJson: (payload: Record<string, unknown>) => void;
   showToast: (msg: string, type?: 'info' | 'success' | 'warning' | 'error', duration?: number) => void;
   onSaveCallLog?: (otherUserId: number, text: string) => void;
   actions: {
-    clearPendingAutoAnswer: () => void;
     cancelOutgoingForGlare: () => void;
     setIncomingCall: (callData: IncomingCall) => void;
     acceptCall: () => void;
@@ -73,6 +71,12 @@ export async function dispatchCallSignalingEvent(
 
   switch (data.type) {
     case 'call_offer': {
+      // The server can redeliver an offer after a reconnect.
+      if (callId && ctx.incomingCall?.callId === callId) {
+        ctx.sendWsJson(buildCallSignalMessage('call_ringing', senderId, undefined, callId));
+        return;
+      }
+
       let autoAcceptGlare = false;
       const isMutualGlare =
         ctx.outgoingCall &&
@@ -113,8 +117,7 @@ export async function dispatchCallSignalingEvent(
 
       ctx.sendWsJson(buildCallSignalMessage('call_ringing', senderId, undefined, callId));
 
-      if (autoAcceptGlare || ctx.pendingAutoAnswer) {
-        ctx.actions.clearPendingAutoAnswer();
+      if (autoAcceptGlare) {
         nextTick(() => {
           ctx.actions.acceptCall();
         });

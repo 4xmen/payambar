@@ -123,7 +123,7 @@ func (h *Hub) DeclineCallByToken(token string) bool {
 	entry, ok := h.declineTokens[token]
 	if ok {
 		delete(h.declineTokens, token)
-		delete(h.pendingCalls, entry.ReceiverID)
+		h.clearPendingLocked(entry.ReceiverID, entry.CallerID, entry.CallID)
 	}
 	h.mu.Unlock()
 	if !ok || time.Since(entry.CreatedAt) >= declineTokenTTL {
@@ -154,16 +154,45 @@ func (h *Hub) triggerIncomingCallPush(pn PushNotifier, receiverID, senderID int,
 	pn.SendIncomingCallNotification(receiverID, senderUsername, senderID, callType)
 }
 
-func (h *Hub) ackAndClearPendingLocked(userID, expectedCallerID int) {
-	pending, ok := h.pendingCalls[userID]
-	if !ok {
+// clearPendingLocked removes the pending call for calleeID only when it was
+// placed by callerID. An empty call ID on either side matches any call.
+func (h *Hub) clearPendingLocked(calleeID, callerID int, callID string) {
+	pending, ok := h.pendingCalls[calleeID]
+	if !ok || pending.Event == nil || pending.Event.SenderID != callerID {
 		return
 	}
-	if expectedCallerID > 0 && (pending.Event == nil || pending.Event.SenderID != expectedCallerID) {
+	pendingID := callIDFromPayload(pending.Event.Payload)
+	if callID != "" && pendingID != "" && callID != pendingID {
 		return
 	}
 	pending.Acked = true
-	delete(h.pendingCalls, userID)
+	delete(h.pendingCalls, calleeID)
+}
+
+// rejectIfBusyLocked keeps the first unanswered call to a receiver: a different
+// caller gets "busy" instead of replacing it.
+func (h *Hub) rejectIfBusyLocked(offer *MessageEvent, now time.Time) bool {
+	pending, ok := h.pendingCalls[offer.ReceiverID]
+	if !ok || pending.Event == nil || pending.Event.SenderID == offer.SenderID ||
+		now.Sub(pending.CreatedAt) >= pendingCallTTL {
+		return false
+	}
+	payload := map[string]interface{}{"reason": "busy"}
+	if callID := callIDFromPayload(offer.Payload); callID != "" {
+		payload["call_id"] = callID
+	}
+	if caller, online := h.clients[offer.SenderID]; online {
+		select {
+		case caller.send <- &MessageEvent{
+			Type:       "call_reject",
+			SenderID:   offer.ReceiverID,
+			ReceiverID: offer.SenderID,
+			Payload:    payload,
+		}:
+		default:
+		}
+	}
+	return true
 }
 
 func (h *Hub) scheduleUnackedCallPush(pn PushNotifier, pending *PendingCall, receiverID, senderID int, callType, callID string) {
@@ -194,6 +223,10 @@ func (h *Hub) broadcastSignalingEvent(msg *MessageEvent) {
 	now := time.Now()
 	var pendingForFallback *PendingCall
 	h.mu.Lock()
+	if msg.Type == "call_offer" && h.rejectIfBusyLocked(msg, now) {
+		h.mu.Unlock()
+		return
+	}
 	client, receiverOnline := h.clients[msg.ReceiverID]
 	if receiverOnline {
 		select {
@@ -220,24 +253,24 @@ func (h *Hub) broadcastSignalingEvent(msg *MessageEvent) {
 			pendingForFallback = pending
 		}
 	case "ice_candidate":
-		if !receiverOnline {
-			if pending, ok := h.pendingCalls[msg.ReceiverID]; ok &&
-				now.Sub(pending.CreatedAt) < pendingCallTTL &&
-				pending.Event != nil &&
-				pending.Event.SenderID == msg.SenderID &&
-				len(pending.Candidates) < maxQueuedCandidates {
-				offerCallID := callIDFromPayload(pending.Event.Payload)
-				candCallID := callIDFromPayload(msg.Payload)
-				if offerCallID == "" || candCallID == "" || offerCallID == candCallID {
-					pending.Candidates = append(pending.Candidates, msg)
-				}
+		// Queue until the callee sends call_ringing: an "online" socket may be dead.
+		if pending, ok := h.pendingCalls[msg.ReceiverID]; ok &&
+			now.Sub(pending.CreatedAt) < pendingCallTTL &&
+			pending.Event != nil &&
+			pending.Event.SenderID == msg.SenderID &&
+			len(pending.Candidates) < maxQueuedCandidates {
+			offerCallID := callIDFromPayload(pending.Event.Payload)
+			candCallID := callIDFromPayload(msg.Payload)
+			if offerCallID == "" || candCallID == "" || offerCallID == candCallID {
+				pending.Candidates = append(pending.Candidates, msg)
 			}
 		}
 	case "call_ringing", "call_answer":
-		h.ackAndClearPendingLocked(msg.SenderID, msg.ReceiverID)
+		h.clearPendingLocked(msg.SenderID, msg.ReceiverID, callIDFromPayload(msg.Payload))
 	case "call_hangup", "call_reject":
-		h.ackAndClearPendingLocked(msg.ReceiverID, 0)
-		h.ackAndClearPendingLocked(msg.SenderID, 0)
+		callID := callIDFromPayload(msg.Payload)
+		h.clearPendingLocked(msg.ReceiverID, msg.SenderID, callID) // caller cancels
+		h.clearPendingLocked(msg.SenderID, msg.ReceiverID, callID) // callee rejects
 	}
 	h.mu.Unlock()
 
@@ -264,16 +297,16 @@ func (c *Client) handleSignalingEvent(event *InboundEvent) {
 			enriched[k] = v
 		}
 		username, displayName, avatarURL := c.hub.lookupCallerInfo(c.userID)
-		setIfAbsent := func(key, value string) {
+		// Identity comes only from the server; drop anything the client sent.
+		set := func(key, value string) {
+			delete(enriched, key)
 			if value != "" {
-				if _, exists := enriched[key]; !exists {
-					enriched[key] = value
-				}
+				enriched[key] = value
 			}
 		}
-		setIfAbsent("sender_username", username)
-		setIfAbsent("sender_display_name", displayName)
-		setIfAbsent("sender_avatar_url", avatarURL)
+		set("sender_username", username)
+		set("sender_display_name", displayName)
+		set("sender_avatar_url", avatarURL)
 		payload = enriched
 	}
 

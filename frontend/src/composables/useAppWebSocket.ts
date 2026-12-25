@@ -294,14 +294,10 @@ export function useAppWebSocket(options?: AppWebSocketOptions) {
         activeCallUserId: call.activeCall.value ? Number(call.activeCall.value.user_id) : null,
         incomingCall: call.incomingCall.value,
         outgoingCall: call.outgoingCall.value,
-        pendingAutoAnswer: call.pendingAutoAnswer.value,
         sendWsJson,
         showToast: toast.showToast,
         onSaveCallLog: options?.onSaveCallLog,
         actions: {
-          clearPendingAutoAnswer: () => {
-            call.pendingAutoAnswer.value = false;
-          },
           cancelOutgoingForGlare: call.cancelOutgoingForGlare,
           setIncomingCall: call.setIncomingCall,
           acceptCall: () => {

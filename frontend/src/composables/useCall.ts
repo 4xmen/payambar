@@ -51,7 +51,6 @@ const pendingIceCandidates = ref<RTCIceCandidateInit[]>([]);
 const incomingCall = ref<IncomingCall | null>(null);
 const outgoingCall = ref<OutgoingCall | null>(null);
 const activeCall = ref<ActiveCall | null>(null);
-const pendingAutoAnswer = ref<boolean>(false);
 const isMuted = ref<boolean>(false);
 const isCameraOff = ref<boolean>(false);
 const remoteCameraOff = ref<boolean>(false);
@@ -274,7 +273,6 @@ export function useCall() {
     }
 
     isAcceptingCall.value = false;
-    pendingAutoAnswer.value = false;
     releaseWakeLock();
     cleanupMediaSession();
     void dismissCallNotification();
@@ -298,7 +296,6 @@ export function useCall() {
     stopMicMonitor();
     stopAllSounds();
     void dismissCallNotification();
-    pendingAutoAnswer.value = false;
     isAcceptingCall.value = false;
     sendSignal('call_reject', senderId, reason ? { reason } : undefined, callId);
     if (logMissed) {
@@ -705,7 +702,6 @@ export function useCall() {
     stopMicMonitor();
     stopAllSounds();
     resetMediaState();
-    pendingAutoAnswer.value = false;
     isAcceptingCall.value = true;
 
     const senderId = Number(incoming.sender_id);
@@ -837,7 +833,6 @@ export function useCall() {
     outgoingCall,
     activeCall,
     hasCallSession,
-    pendingAutoAnswer,
     callDuration,
     callConnectionState,
     connectionQuality,
