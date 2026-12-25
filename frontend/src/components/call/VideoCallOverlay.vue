@@ -95,7 +95,8 @@ function toggleVideoFit() {
 }
 
 async function togglePictureInPicture() {
-  const el = remoteVideoRef.value as (HTMLVideoElement & {
+  // After a swap the small element is the one playing the remote stream.
+  const el = (isSwapped.value ? localVideoRef.value : remoteVideoRef.value) as (HTMLVideoElement & {
     requestPictureInPicture?: () => Promise<unknown>;
   }) | null;
   if (!el) return;
@@ -128,12 +129,10 @@ function onPipPointerMove(e: PointerEvent) {
     dragState.moved = true;
   }
   if (!dragState.moved) return;
-  const stageRect = stageRef.value?.getBoundingClientRect();
   const pipEl = e.currentTarget as HTMLElement | null;
-  const pipWidth = pipEl?.offsetWidth || 116;
-  const pipHeight = pipEl?.offsetHeight || 164;
-  const maxX = stageRect ? Math.max(0, stageRect.width - pipWidth - 16) : 240;
-  const maxY = stageRect ? Math.max(0, stageRect.height - pipHeight - 16) : 320;
+  // offsetLeft/Top ignore the drag transform, so they are the room left to move.
+  const maxX = Math.max(0, (pipEl?.offsetLeft || 256) - 16);
+  const maxY = Math.max(0, (pipEl?.offsetTop || 336) - 16);
   pipOffset.value = {
     x: Math.max(-maxX, Math.min(0, dragState.origX + dx)),
     y: Math.max(-maxY, Math.min(0, dragState.origY + dy)),
@@ -145,6 +144,9 @@ function onPipPointerUp() {
   const wasTap = !dragState.moved;
   dragState = null;
   if (wasTap && props.remoteVideoStream && !props.remoteCameraOff) {
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture().catch(() => {});
+    }
     isSwapped.value = !isSwapped.value;
   }
 }
@@ -168,7 +170,60 @@ function bindVideoElement(elRef: Ref<HTMLVideoElement | null>, getStream: () => 
 bindVideoElement(remoteVideoRef, () => mainStream.value);
 bindVideoElement(localVideoRef, () => pipStream.value);
 
+const HIDE_AFTER_MS = 3000;
+const controlsVisible = ref(true);
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Only hide while there is video to watch and nothing needs attention.
+const canAutoHide = computed(
+  () =>
+    props.connectionState === 'connected' &&
+    !showMainFallback.value &&
+    !props.audioPlaybackBlocked
+);
+
+function clearHideTimer() {
+  if (hideTimer) clearTimeout(hideTimer);
+  hideTimer = null;
+}
+
+function hasKeyboardFocus() {
+  try {
+    return Boolean(document.activeElement?.matches('.video-call-overlay :focus-visible'));
+  } catch {
+    return false;
+  }
+}
+
+function showControls() {
+  controlsVisible.value = true;
+  clearHideTimer();
+  if (!canAutoHide.value) return;
+  hideTimer = setTimeout(() => {
+    if (!hasKeyboardFocus()) controlsVisible.value = false;
+  }, HIDE_AFTER_MS);
+}
+
+function onStageClick(e: MouseEvent) {
+  if ((e.target as HTMLElement).closest('button, .local-video-pip')) return;
+  if (controlsVisible.value && canAutoHide.value) {
+    clearHideTimer();
+    controlsVisible.value = false;
+  } else {
+    showControls();
+  }
+}
+
+function onPointerMove(e: PointerEvent) {
+  // Touch devices toggle by tapping instead.
+  if (e.pointerType === 'mouse') showControls();
+}
+
+watch(canAutoHide, showControls, { immediate: true });
+onUnmounted(clearHideTimer);
+
 function onKey(e: KeyboardEvent) {
+  if (e.key === 'Tab') showControls();
   if (e.key === 'Escape') {
     emit('minimize');
   }
@@ -181,6 +236,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 <template>
   <div
     class="video-call-overlay"
+    :class="{ 'controls-hidden': !controlsVisible }"
+    @pointermove="onPointerMove"
+    @focusin="showControls"
     role="dialog"
     aria-modal="true"
     aria-label="تماس تصویری"
@@ -252,7 +310,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       </div>
     </header>
 
-    <div ref="stageRef" class="video-call-stage">
+    <div ref="stageRef" class="video-call-stage" @click="onStageClick">
       <button
         v-if="audioPlaybackBlocked"
         type="button"
@@ -400,10 +458,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
     radial-gradient(90% 60% at 50% 0%, #1b2740 0%, rgba(11, 17, 32, 0) 60%),
     #080d17;
   color: #ffffff;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -418,13 +472,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 }
 
 .video-call-topbar {
-  position: relative;
+  position: absolute;
+  inset: 0 0 auto;
+  transition: opacity 0.25s ease, transform 0.25s ease;
   z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.75rem 1rem;
+  padding: calc(0.75rem + env(safe-area-inset-top, 0px)) 1rem 0.75rem;
   background: linear-gradient(180deg, rgba(5, 9, 18, 0.8) 0%, rgba(5, 9, 18, 0) 100%);
 }
 
@@ -546,10 +602,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 }
 
 .video-call-stage {
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 1;
-  flex: 1;
-  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -558,7 +613,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
 .video-audio-unlock-banner {
   position: absolute;
-  top: 0.75rem;
+  top: calc(4.5rem + env(safe-area-inset-top, 0px));
   z-index: 5;
   display: inline-flex;
   align-items: center;
@@ -668,7 +723,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
 .local-video-pip {
   position: absolute;
-  bottom: 1rem;
+  bottom: calc(8rem + env(safe-area-inset-bottom, 0px));
   right: 1rem;
   width: 116px;
   height: 164px;
@@ -679,7 +734,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   background: #162033;
   z-index: 3;
   touch-action: none;
-  transition: border-color 0.2s ease;
+  transition: border-color 0.2s ease, bottom 0.25s ease;
 }
 
 .local-video-pip.is-swappable {
@@ -737,12 +792,30 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 }
 
 .video-call-controls {
-  position: relative;
+  position: absolute;
+  inset: auto 0 0;
+  transition: opacity 0.25s ease, transform 0.25s ease;
   z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.5rem 1rem 1.1rem;
+  padding: 0.5rem 1rem calc(1.1rem + env(safe-area-inset-bottom, 0px));
+}
+
+.controls-hidden .video-call-topbar {
+  opacity: 0;
+  transform: translateY(-12px);
+  pointer-events: none;
+}
+
+.controls-hidden .video-call-controls {
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+}
+
+.controls-hidden .local-video-pip {
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
 }
 
 .video-controls-dock {
@@ -823,7 +896,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
   .local-video-pip {
     width: 92px;
     height: 130px;
-    bottom: 0.6rem;
     right: 0.6rem;
     border-radius: 14px;
   }
@@ -851,6 +923,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .video-call-topbar,
+  .video-call-controls,
+  .local-video-pip {
+    transition: none;
+  }
+
   .video-fallback-ring,
   .local-video-spinner {
     animation: none;

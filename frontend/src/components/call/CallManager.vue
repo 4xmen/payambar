@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import { useCall } from '../../composables/useCall';
 import ActiveCallBar from './ActiveCallBar.vue';
+import FloatingVideoTile from './FloatingVideoTile.vue';
 import IncomingCallModal from './IncomingCallModal.vue';
 import OutgoingCallModal from './OutgoingCallModal.vue';
 import VideoCallOverlay from './VideoCallOverlay.vue';
@@ -98,12 +99,23 @@ watch(
       />
     </transition>
 
+    <FloatingVideoTile
+      v-if="activeCall.callType === 'video' && isVideoMinimized"
+      :active-call="activeCall"
+      :remote-video-stream="remoteVideoStream"
+      :call-duration="callDuration"
+      :connection-state="callConnectionState"
+      :is-muted="isMuted"
+      :remote-camera-off="remoteCameraOff"
+      @expand="isVideoMinimized = false"
+      @toggle-mute="call.toggleMute"
+      @hangup="call.endCall({ isInitiator: true })"
+    />
+
     <transition name="call-bar">
       <ActiveCallBar
         v-if="
-          (activeCall.callType === 'video' && isVideoMinimized) ||
-          (activeCall.callType === 'audio' && isAudioMinimized)
-        "
+activeCall.callType === 'audio' && isAudioMinimized"
         :active-call="activeCall"
         :call-duration="callDuration"
         :connection-state="callConnectionState"
@@ -115,7 +127,6 @@ watch(
         :is-speaking="isSpeaking"
         :remote-speaking="remoteSpeaking"
         @return-to-chat="emit('return-to-chat')"
-        @expand-video="isVideoMinimized = false"
         @expand-voice="isAudioMinimized = false"
         @hangup="call.endCall({ isInitiator: true })"
         @toggle-mute="call.toggleMute"

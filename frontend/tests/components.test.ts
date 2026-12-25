@@ -590,6 +590,34 @@ describe('Component Unit Tests', () => {
     });
   });
 
+  describe('VideoCallOverlay.vue controls', () => {
+    it('hides controls after 3s of connected video and shows them on tap', async () => {
+      vi.useFakeTimers();
+      const wrapper = mount(VideoCallOverlay, {
+        props: {
+          activeCall: { user_id: 10, username: 'reza', callType: 'video' as const },
+          localStream: null,
+          remoteVideoStream: new MediaStream(),
+          callDuration: '00:01',
+          connectionState: 'connected' as const,
+        },
+      });
+      try {
+        expect(wrapper.classes()).not.toContain('controls-hidden');
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(wrapper.classes()).toContain('controls-hidden');
+        await wrapper.find('.video-call-stage').trigger('click');
+        expect(wrapper.classes()).not.toContain('controls-hidden');
+        await wrapper.setProps({ connectionState: 'reconnecting' });
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(wrapper.classes()).not.toContain('controls-hidden');
+      } finally {
+        wrapper.unmount();
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('VoiceCallOverlay.vue', () => {
     it('renders voice call details and emits call controls', async () => {
       const wrapper = mount(VoiceCallOverlay, {
@@ -690,9 +718,10 @@ describe('Component Unit Tests', () => {
 
         await wrapper.find('.video-minimize-btn').trigger('click');
         expect(wrapper.find('.video-call-overlay').exists()).toBe(false);
-        expect(wrapper.find('.active-call-bar').exists()).toBe(true);
+        expect(wrapper.find('.floating-video').exists()).toBe(true);
+        expect(wrapper.find('.active-call-bar').exists()).toBe(false);
 
-        await wrapper.find('.btn-expand-video').trigger('click');
+        await wrapper.find('.floating-video-expand').trigger('click');
         expect(wrapper.find('.video-call-overlay').exists()).toBe(true);
       } finally {
         call.activeCall.value = null;

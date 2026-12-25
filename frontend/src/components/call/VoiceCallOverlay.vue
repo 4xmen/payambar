@@ -85,7 +85,7 @@ const avatarScale = computed(() => 1 + peerVoice.value.level * 0.06);
 const barWeights = [0.55, 0.85, 1, 0.75, 0.5];
 const meterBars = computed(() => {
   const level = effectiveLocalLevel.value;
-  return barWeights.map((weight) => Math.round(4 + level * weight * 26));
+  return barWeights.map((weight) => Math.round(4 + level * weight * 16));
 });
 
 const showLevelMeter = computed(() => {
@@ -188,14 +188,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         <span>میکروفون مخاطب بسته است</span>
       </p>
 
-      <div v-if="showLevelMeter" class="voice-level-meter" aria-hidden="true">
-        <span
-          v-for="(barHeight, index) in meterBars"
-          :key="index"
-          :style="{ height: `${barHeight}px` }"
-        ></span>
-      </div>
-      <p v-else-if="connectionState !== 'reconnecting' && isMuted" class="voice-muted-hint">
+      <p v-if="isMuted && connectionState !== 'reconnecting'" class="voice-muted-hint">
         میکروفون شما قطع است
       </p>
 
@@ -218,9 +211,16 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
             :title="isMuted ? 'روشن کردن میکروفون' : 'قطع میکروفون'"
             @click="emit('toggle-mute')"
           >
-            <CallIcon :name="isMuted ? 'mic-off' : 'mic'" :size="24" />
+            <CallIcon :name="isMuted ? 'mic-off' : 'mic'" :size="showLevelMeter ? 20 : 24" />
+            <span v-if="showLevelMeter" class="voice-level-meter" aria-hidden="true">
+              <span
+                v-for="(barHeight, index) in meterBars"
+                :key="index"
+                :style="{ height: `${barHeight}px` }"
+              ></span>
+            </span>
           </button>
-          <span class="voice-ctrl-label">{{ isMuted ? 'میکروفون روشن' : 'قطع میکروفون' }}</span>
+          <span class="voice-ctrl-label">{{ isMuted ? 'بی‌صدا' : 'میکروفون' }}</span>
         </div>
 
         <div class="voice-ctrl-item">
@@ -512,14 +512,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 .voice-level-meter {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 34px;
-  margin-top: 0.65rem;
+  gap: 2px;
+  height: 20px;
+  margin-inline-start: 3px;
 }
 
 .voice-level-meter span {
-  width: 4px;
+  width: 3px;
   height: 4px;
   min-height: 4px;
   border-radius: 999px;
