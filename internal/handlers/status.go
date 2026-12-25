@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/4xmen/payambar/pkg/config"
@@ -34,9 +33,6 @@ type appStatusHandler struct {
 	DBSizeHuman        string
 	DBWALSize          int64
 	DBSHMSize          int64
-	UploadDirSize      int64
-	UploadDirSizeHuman string
-	UploadFileCount    int64
 	DBWarning          []string
 	StorageWarnings    []string
 }
@@ -79,14 +75,6 @@ func (status *appStatusHandler) buildSnapshot(ctx context.Context) *appStatusHan
 
 	if size, err := fileSize(status.cfg.DatabasePath + "-shm"); err == nil {
 		snapshot.DBSHMSize = size
-	}
-
-	if bytes, files, err := dirUsage(status.cfg.FileStoragePath); err == nil {
-		snapshot.UploadDirSize = bytes
-		snapshot.UploadDirSizeHuman = formatBytes(bytes)
-		snapshot.UploadFileCount = files
-	} else {
-		snapshot.StorageWarnings = append(snapshot.StorageWarnings, fmt.Sprintf("upload dir: %v", err))
 	}
 
 	if status.db == nil {
@@ -160,34 +148,6 @@ func fileSize(path string) (int64, error) {
 		return 0, fmt.Errorf("%s is a directory", path)
 	}
 	return info.Size(), nil
-}
-
-func dirUsage(root string) (int64, int64, error) {
-	var totalBytes int64
-	var totalFiles int64
-
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-
-		totalBytes += info.Size()
-		totalFiles++
-		return nil
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-
-	return totalBytes, totalFiles, nil
 }
 
 func formatBytes(bytes int64) string {

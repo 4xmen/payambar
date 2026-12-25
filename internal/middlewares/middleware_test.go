@@ -255,3 +255,74 @@ func TestGzipMiddleware(t *testing.T) {
 		t.Fatalf("expected no gzip on binary file, got %q", wBin.Header().Get("Content-Encoding"))
 	}
 }
+
+func TestLocalhostOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	router := gin.New()
+	router.SetTrustedProxies(nil)
+	router.GET("/status", LocalhostOnly(), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
+	cases := []struct {
+		name       string
+		remoteAddr string
+		headers    map[string]string
+		wantCode   int
+	}{
+		{
+			name:       "ipv4 loopback allowed",
+			remoteAddr: "127.0.0.1:12345",
+			wantCode:   http.StatusOK,
+		},
+		{
+			name:       "ipv6 loopback allowed",
+			remoteAddr: "[::1]:12345",
+			wantCode:   http.StatusOK,
+		},
+		{
+			name:       "public ip rejected",
+			remoteAddr: "203.0.113.10:12345",
+			wantCode:   http.StatusForbidden,
+		},
+		{
+			name:       "private lan ip rejected",
+			remoteAddr: "192.168.1.50:12345",
+			wantCode:   http.StatusForbidden,
+		},
+		{
+			name:       "x-forwarded-for rejected",
+			remoteAddr: "127.0.0.1:12345",
+			headers:    map[string]string{"X-Forwarded-For": "203.0.113.10"},
+			wantCode:   http.StatusForbidden,
+		},
+		{
+			name:       "x-real-ip rejected",
+			remoteAddr: "127.0.0.1:12345",
+			headers:    map[string]string{"X-Real-IP": "127.0.0.1"},
+			wantCode:   http.StatusForbidden,
+		},
+		{
+			name:       "forwarded header rejected",
+			remoteAddr: "127.0.0.1:12345",
+			headers:    map[string]string{"Forwarded": "for=203.0.113.10"},
+			wantCode:   http.StatusForbidden,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/status", nil)
+			req.RemoteAddr = tc.remoteAddr
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d", w.Code, tc.wantCode)
+			}
+		})
+	}
+}

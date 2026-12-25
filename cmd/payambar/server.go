@@ -128,7 +128,6 @@ func RunServer(cfg *config.Config) error {
 	router.Use(middlewares.PanicRecovery())
 	router.Use(middlewares.Cors(cfg.CORSOrigins))
 	router.Use(middlewares.Gzip())
-	router.Use(middlewares.Firewall())
 	router.MaxMultipartMemory = cfg.MaxUploadSize
 
 	// Public endpoints
@@ -220,7 +219,7 @@ func RunServer(cfg *config.Config) error {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 
-	router.GET("/status", handlers.NewStatusHandler(database.GetConn(), cfg).Handle)
+	router.GET("/status", middlewares.LocalhostOnly(), handlers.NewStatusHandler(database.GetConn(), cfg).Handle)
 	// Serve embedded static files
 	serveStatics(router)
 

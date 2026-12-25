@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -171,4 +172,32 @@ func Cors(CORSOrigins string) gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+func LocalhostOnly() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !isLoopbackRequest(c) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		c.Next()
+	}
+}
+
+func isLoopbackRequest(c *gin.Context) bool {
+	if strings.TrimSpace(c.GetHeader("X-Forwarded-For")) != "" ||
+		strings.TrimSpace(c.GetHeader("X-Real-IP")) != "" ||
+		strings.TrimSpace(c.GetHeader("Forwarded")) != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(c.Request.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(c.Request.RemoteAddr)
+	}
+	remoteIP := net.ParseIP(strings.Trim(host, "[]"))
+	if remoteIP == nil || !remoteIP.IsLoopback() {
+		return false
+	}
+	clientIP := net.ParseIP(strings.TrimSpace(c.ClientIP()))
+	return clientIP != nil && clientIP.IsLoopback()
 }
